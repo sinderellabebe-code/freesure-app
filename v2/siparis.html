@@ -2606,10 +2606,16 @@ async function addPdfLogo(doc, pageW, margin){
     doc.addImage(state.logo, 'PNG', pageW-margin-w, margin-4, w, h);
   }catch(e){ /* logo is cosmetic — skip on failure */ }
 }
+function pdfOrderLabel(order){
+  const c = customerById(order.customerId) || {};
+  const nm = c.firma || c.adSoyad || '';
+  return (order.orderNo||'') + (nm ? ' - ' + nm : '');
+}
 // Adds the WhatsApp/email contact footer to every page of the document. Call this LAST, after
 // all content (and any doc.addPage() calls) are done.
-function addPdfFooterToAllPages(doc, pageW, pageH, margin){
+function addPdfFooterToAllPages(doc, pageW, pageH, margin, label, pageWord){
   const totalPages = doc.internal.getNumberOfPages();
+  pageWord = pageWord || 'Page';
   for(let p=1; p<=totalPages; p++){
     doc.setPage(p);
     const y = pageH - 12;
@@ -2621,7 +2627,10 @@ function addPdfFooterToAllPages(doc, pageW, pageH, margin){
     doc.text('  ·  ', pageW/2, y, {align:'center'});
     doc.setTextColor(150,140,120);
     doc.text(PDF_CONTACT_EMAIL, pageW/2 + 3, y, {align:'left'});
-    doc.setTextColor(0,0,0);
+    // Page numbering: "<order no> - <customer>  |  Page 2 / 5" (helps keep multi-page printouts together)
+    doc.setFont('helvetica','bold'); doc.setFontSize(8.5); doc.setTextColor(60,60,60);
+    doc.text((label ? trPdf(label) + '   |   ' : '') + pageWord + ' ' + p + ' / ' + totalPages, pageW/2, y+5.5, {align:'center'});
+    doc.setFont('helvetica','normal'); doc.setTextColor(0,0,0);
   }
 }
 
@@ -2720,7 +2729,7 @@ async function generateCatalogPDF(scopeProductId, showPrice, title, currency, ra
     doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.setTextColor(150,150,150);
     doc.text(String(i) + ' / ' + pageCount, pageW/2, pageH-8, {align:'center'});
   }
-  addPdfFooterToAllPages(doc, pageW, pageH, margin);
+  addPdfFooterToAllPages(doc, pageW, pageH, margin, 'Catalog');
 
   const curSuffix = currency==='TRY' ? '-TL' : '-USD';
   doc.save((scopeProductId ? 'katalog-tek-model' : 'katalog') + (showPrice ? curSuffix+'-fiyatli' : '') + '.pdf');
@@ -3529,7 +3538,7 @@ async function buildOrderProformaPDF(order){
     doc.text('Note: ' + trPdf(order.notes), margin, y, {maxWidth: pageW-margin*2});
   }
 
-  addPdfFooterToAllPages(doc, pageW, pageH, margin);
+  addPdfFooterToAllPages(doc, pageW, pageH, margin, pdfOrderLabel(order));
   return doc;
 }
 function computeProductionListRows(){
@@ -3602,7 +3611,7 @@ async function printProductionList(){
     doc.setDrawColor(235,235,235); doc.line(margin, y-2.5, pageW-margin, y-2.5);
   });
 
-  addPdfFooterToAllPages(doc, pageW, pageH, margin);
+  addPdfFooterToAllPages(doc, pageW, pageH, margin, 'Uretim Listesi ' + todayISO(), 'Sayfa');
   doc.save(`Uretim-Listesi-${todayISO()}.pdf`);
 }
 function downloadPackingListExcel(orderId){
@@ -3723,7 +3732,7 @@ async function downloadPackingList(orderId){
     y += 4;
   }
 
-  addPdfFooterToAllPages(doc, pageW, pageH, margin);
+  addPdfFooterToAllPages(doc, pageW, pageH, margin, pdfOrderLabel(order), 'Sayfa');
   doc.save(`Depocu-Listesi-${order.orderNo}.pdf`);
 }
 async function downloadOrderProforma(orderId){
