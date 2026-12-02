@@ -3153,11 +3153,12 @@ async function openCameraScanner(mode, keepBatch){
       // Barkod türleri kurucuya verilir (start() içinde verilirse kütüphane yok sayıyor ve tüm türleri dener → iPad'de yavaş/başarısız okuma).
       cameraScannerInstance = new Html5Qrcode('camera-scan-region', { formatsToSupport: formats, experimentalFeatures: { useBarCodeDetectorIfSupported: true }, verbose: false });
       // iPad/iPhone Safari: arka kamera + yüksek çözünürlük ister; 1D barkodlar düşük çözünürlükte okunmaz.
-      const camConstraints = { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } };
+      // Not: start()'ın ilk parametresi TEK anahtarlı olmalı (kütüphane kuralı); çözünürlük ayarı config.videoConstraints ile verilir.
+      const camHiRes = { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } };
       const camQrBox = (vw, vh)=>{ const w = Math.max(200, Math.floor(vw*0.85)); const h = Math.max(110, Math.min(Math.floor(vh*0.5), Math.floor(w*0.55))); return { width: w, height: h }; };
       await cameraScannerInstance.start(
-        camConstraints,
-        { fps: 12, qrbox: camQrBox, disableFlip: true },
+        { facingMode: 'environment' },
+        { fps: 12, qrbox: camQrBox, disableFlip: true, videoConstraints: camHiRes },
         lastCameraOnSuccess = (decodedText)=>{
           // Same code still sitting in the frame from the last successful read — ignore until
           // it's removed from view (tracked below) or a genuinely different code appears.
@@ -3182,8 +3183,8 @@ async function openCameraScanner(mode, keepBatch){
       );
     }catch(err){
       const en = (err && (err.name || err)) + '';
-      // Overconstrained ise (cihaz yüksek çözünürlüğü desteklemiyor) basit ayarlarla bir kez daha dene
-      if(/Overconstrained/i.test(en) && cameraScannerInstance){
+      // İzin dışındaki her hatada (ör. cihaz yüksek çözünürlüğü desteklemiyor) en basit ayarlarla bir kez daha dene
+      if(!/NotAllowed|Permission/i.test(en) && cameraScannerInstance){
         try{ await cameraScannerInstance.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 260, height: 140 } }, lastCameraOnSuccess, lastCameraOnFail); return; }catch(e2){}
       }
       let msg = 'Kameraya erişilemedi — tarayıcının kamera iznini kontrol edin';
