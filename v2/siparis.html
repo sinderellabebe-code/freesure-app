@@ -190,6 +190,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="fs-backend.js"></script>
@@ -3406,6 +3407,76 @@ function renderReturnOrderModal(){
   </div>`;
 }
 
+// ---------- Resimli çıktılar: ortak yardımcılar ----------
+// Model+renk fotoğrafını bulur (katalog varyantı). Yoksa null.
+function imageForRefColor(refNo, colorName){
+  const product = state.products.find(p=>padRef(p.refNo)===padRef(refNo));
+  if(!product) return null;
+  const variant = state.variants.find(v=>v.productId===product.id && normColor(v.colorName)===normColor(colorName));
+  return (variant && variant.image) ? variant.image : null;
+}
+// Fotoğrafı indirip küçük bir JPEG'e çevirir (PDF/Excel'i hafif tutar, WebP gibi formatları da düzeltir).
+// Dönen: {dataUrl, w, h} veya null. Önbellekli.
+const __outThumbCache = {};
+async function loadOutputThumb(url, maxPx){
+  if(!url) return null;
+  maxPx = maxPx || 260;
+  const key = maxPx + '|' + url;
+  if(__outThumbCache[key] !== undefined) return __outThumbCache[key];
+  try{
+    let src = url;
+    if(window.fsDataUrl) src = await window.fsDataUrl(url);
+    if(!src){ __outThumbCache[key] = null; return null; }
+    const img = await new Promise((res, rej)=>{ const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = ()=>res(im); im.onerror = rej; im.src = src; });
+    const sc = Math.min(1, maxPx / Math.max(img.naturalWidth||1, img.naturalHeight||1));
+    const w = Math.max(1, Math.round((img.naturalWidth||1)*sc)), h = Math.max(1, Math.round((img.naturalHeight||1)*sc));
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const cx = cv.getContext('2d'); cx.fillStyle = '#ffffff'; cx.fillRect(0,0,w,h); cx.drawImage(img, 0, 0, w, h);
+    const out = { dataUrl: cv.toDataURL('image/jpeg', 0.82), w, h };
+    __outThumbCache[key] = out; return out;
+  }catch(e){ __outThumbCache[key] = null; return null; }
+}
+// Bir dizi {refNo, colorName} için küçük resimleri paralel hazırlar. Dönen: { 'REF::RENK': thumb|null }
+async function loadThumbsForPairs(pairs, maxPx){
+  const map = {};
+  const uniq = [];
+  pairs.forEach(p=>{ const k = padRef(p.refNo)+'::'+normColor(p.colorName); if(!(k in map)){ map[k] = null; uniq.push({k, url: imageForRefColor(p.refNo, p.colorName)}); } });
+  const urls = uniq.map(u=>u.url).filter(Boolean);
+  if(urls.length && window.fsPrefetchImages){ showToast('Resimler hazırlanıyor…'); await window.fsPrefetchImages(urls); }
+  let i = 0;
+  async function worker(){ while(i < uniq.length){ const u = uniq[i++]; map[u.k] = u.url ? await loadOutputThumb(u.url, maxPx) : null; } }
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  return map;
+}
+function thumbKey(refNo, colorName){ return padRef(refNo)+'::'+normColor(colorName); }
+// PDF'te verilen kutuya resmi oranını koruyarak ortalar; resim yoksa ince çerçeve çizer.
+function pdfDrawThumb(doc, thumb, x, y, boxW, boxH){
+  doc.setDrawColor(225,225,225); doc.rect(x, y, boxW, boxH);
+  if(!thumb) return;
+  const sc = Math.min(boxW/thumb.w, boxH/thumb.h) * 0.92;
+  const iw = thumb.w*sc, ih = thumb.h*sc;
+  try{ doc.addImage(thumb.dataUrl, 'JPEG', x+(boxW-iw)/2, y+(boxH-ih)/2, iw, ih, undefined, 'FAST'); }catch(e){}
+}
+// ExcelJS: resmi bir hücreye yerleştirir (satır yüksekliği önceden ayarlanmış olmalı).
+function xlsPutThumb(wb, ws, thumb, col0, row0, sizePx){
+  if(!thumb) return;
+  try{
+    const id = wb.addImage({ base64: thumb.dataUrl, extension: 'jpeg' });
+    const sc = Math.min(sizePx/thumb.w, sizePx/thumb.h);
+    ws.addImage(id, { tl: { col: col0 + 0.08, row: row0 + 0.08 }, ext: { width: Math.round(thumb.w*sc), height: Math.round(thumb.h*sc) }, editAs: 'oneCell' });
+  }catch(e){}
+}
+async function xlsDownload(wb, fileName){
+  const buf = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buf], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fileName;
+  document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+}
+function xlsHeaderStyle(row){
+  row.eachCell(c=>{ c.font = {bold:true, color:{argb:'FFFFFFFF'}}; c.fill = {type:'pattern', pattern:'solid', fgColor:{argb:'FF232C2A'}}; c.alignment = {vertical:'middle', horizontal:'center', wrapText:true}; });
+  row.height = 22;
+}
+
 // ---------- Proforma PDF ----------
 async function buildOrderProformaPDF(order){
   const { jsPDF } = window.jspdf;
@@ -3425,6 +3496,9 @@ async function buildOrderProformaPDF(order){
     ...m,
     colors: Object.values(m.colors).sort((a,b)=>a.colorName.localeCompare(b.colorName)).map(c=>({...c, sizes:[...c.sizes].sort(naturalSizeSort)}))
   })).sort((a,b)=>padRef(a.refNo).localeCompare(padRef(b.refNo)));
+  // Ürün resimleri (model + renk)
+  const thumbs = await loadThumbsForPairs(order.lines.map(l=>({refNo:l.refNo, colorName:l.colorName})), 260);
+  const IMG = 20; // mm — renk kutusundaki resim yüksekliği
 
   let y = margin;
   // Header: title + order number/date only — no customer info crammed in here.
@@ -3463,7 +3537,7 @@ async function buildOrderProformaPDF(order){
   doc.setDrawColor(220,220,220); doc.line(margin, y, pageW-margin, y);
   y += 5;
 
-  const colBoxW = 40;
+  const colBoxW = 36;
   const colsPerRow = Math.max(1, Math.floor((pageW - margin*2) / colBoxW));
   for(const m of modelRows){
     const totalQty = m.colors.reduce((s,cl)=>s+cl.sizes.reduce((s2,x)=>s2+x.qty,0),0);
@@ -3472,13 +3546,13 @@ async function buildOrderProformaPDF(order){
     const colorBlocks = m.colors.map(cl=>{
       const sizeText = cl.sizes.map(s=>`${s.sizeLabel}:${s.qty}`).join('  ');
       const lines = doc.splitTextToSize(sizeText, colBoxW-4);
-      return {...cl, lines};
+      return {...cl, lines, thumb: thumbs[thumbKey(m.refNo, cl.colorName)]};
     });
     const colorRows = [];
     for(let i=0;i<colorBlocks.length;i+=colsPerRow) colorRows.push(colorBlocks.slice(i,i+colsPerRow));
 
     let neededH = 7;
-    colorRows.forEach(row=>{ neededH += 4 + Math.max(...row.map(cb=>cb.lines.length))*3.2 + 2; });
+    colorRows.forEach(row=>{ neededH += IMG + 1.5 + 4 + Math.max(...row.map(cb=>cb.lines.length))*3.2 + 2; });
 
     if(y + neededH > pageH - 55){ doc.addPage(); y = margin; }
 
@@ -3495,14 +3569,16 @@ async function buildOrderProformaPDF(order){
       let x = margin;
       const maxLines = Math.max(...row.map(cb=>cb.lines.length));
       row.forEach(cb=>{
+        pdfDrawThumb(doc, cb.thumb, x, y, colBoxW-4, IMG);
+        const ty = y + IMG + 1.5;
         doc.setFont('helvetica','bold'); doc.setFontSize(7.5); doc.setTextColor(35,44,42);
-        doc.text(trPdf(cb.colorName), x, y+3);
+        doc.text(trPdf(cb.colorName), x, ty+3);
         doc.setFont('helvetica','normal'); doc.setFontSize(7); doc.setTextColor(110,110,110);
-        cb.lines.forEach((line,li)=> doc.text(line, x, y+3+3.2*(li+1)));
+        cb.lines.forEach((line,li)=> doc.text(line, x, ty+3+3.2*(li+1)));
         doc.setTextColor(0,0,0);
         x += colBoxW;
       });
-      y += 4 + maxLines*3.2 + 2;
+      y += IMG + 1.5 + 4 + maxLines*3.2 + 2;
     });
 
     y += 1;
@@ -3510,6 +3586,7 @@ async function buildOrderProformaPDF(order){
     y += 4;
   }
 
+  if(y > pageH - 60){ doc.addPage(); y = margin; }
   y += 2;
   doc.setDrawColor(30,30,30); doc.setLineWidth(0.5); doc.line(margin, y, pageW-margin, y); doc.setLineWidth(0.2);
   y += 7;
@@ -3553,23 +3630,53 @@ function computeProductionListRows(){
   });
   return Object.values(grouped).sort((a,b)=> a.refNo.localeCompare(b.refNo) || a.colorName.localeCompare(b.colorName));
 }
-function downloadProductionListExcel(){
-  if(!window.XLSX){ showToast('Excel kütüphanesi yüklenemedi — internet bağlantınızı kontrol edin'); return; }
-  const rows = computeProductionListRows();
-  if(rows.length===0){ showToast('Üretim listesi boş'); return; }
-  const aoa = [['PRODUCTION LIST'], ['Date', new Date().toLocaleDateString('tr-TR')], [],
-    ['Ref', 'Color', 'Size', 'Qty Needed', 'Unit', 'Orders']];
-  rows.forEach(r=>{ aoa.push([r.refNo, r.colorName, r.sizeLabel, r.totalShort, unitForRefNo(r.refNo), r.orders.join(', ')]); });
-  const ws = XLSX.utils.aoa_to_sheet(aoa);
-  ws['!cols'] = [{wch:10},{wch:14},{wch:8},{wch:12},{wch:8},{wch:24}];
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Production List');
-  XLSX.writeFile(wb, `Uretim-Listesi-${todayISO()}.xlsx`);
+// Üretim listesini model+renk bloklarına toplar (resimli çıktılar için): her blokta bedenler ve toplam.
+function computeProductionListGroups(){
+  const groups = {};
+  computeProductionListRows().forEach(r=>{
+    const k = r.refNo+'::'+r.colorName;
+    if(!groups[k]) groups[k] = {refNo:r.refNo, colorName:r.colorName, sizes:[], total:0, orders:new Set()};
+    groups[k].sizes.push({sizeLabel:r.sizeLabel, qty:r.totalShort});
+    groups[k].total += r.totalShort;
+    r.orders.forEach(o=>groups[k].orders.add(o));
+  });
+  return Object.values(groups).map(g=>({...g, sizes:[...g.sizes].sort(naturalSizeSort), orders:[...g.orders]}))
+    .sort((a,b)=> padRef(a.refNo).localeCompare(padRef(b.refNo)) || a.colorName.localeCompare(b.colorName));
+}
+async function downloadProductionListExcel(){
+  if(!window.ExcelJS){ showToast('Excel kütüphanesi yüklenemedi — internet bağlantınızı kontrol edin'); return; }
+  const groups = computeProductionListGroups();
+  if(groups.length===0){ showToast('Üretim listesi boş'); return; }
+  showToast('Excel hazırlanıyor…');
+  const thumbs = await loadThumbsForPairs(groups, 200);
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('Uretim Listesi', {views:[{state:'frozen', ySplit:4}]});
+  ws.columns = [{width:13},{width:11},{width:14},{width:30},{width:12},{width:8},{width:28}];
+  ws.getCell('A1').value = 'ÜRETİM LİSTESİ'; ws.getCell('A1').font = {bold:true, size:14};
+  ws.getCell('A2').value = 'Tarih: ' + new Date().toLocaleDateString('tr-TR');
+  const hdr = ws.getRow(4);
+  hdr.values = ['Resim','Ref','Renk','Bedenler (beden: adet)','Gereken Adet','Birim','Siparişler'];
+  xlsHeaderStyle(hdr);
+  groups.forEach((g,i)=>{
+    const rn = 5+i;
+    const row = ws.getRow(rn);
+    row.values = ['', g.refNo, g.colorName, g.sizes.map(s=>`${s.sizeLabel}: ${s.qty}`).join('   '), g.total, unitForRefNo(g.refNo), g.orders.join(', ')];
+    row.height = 62;
+    row.eachCell({includeEmpty:true}, c=>{ c.alignment = {vertical:'middle', wrapText:true}; c.border = {bottom:{style:'thin', color:{argb:'FFDDDDDD'}}}; });
+    row.getCell(5).font = {bold:true};
+    xlsPutThumb(wb, ws, thumbs[thumbKey(g.refNo, g.colorName)], 0, rn-1, 76);
+  });
+  const tr = ws.getRow(5+groups.length);
+  tr.getCell(4).value = 'TOPLAM'; tr.getCell(4).font = {bold:true}; tr.getCell(4).alignment = {horizontal:'right'};
+  tr.getCell(5).value = {formula:`SUM(E5:E${4+groups.length})`}; tr.getCell(5).font = {bold:true};
+  await xlsDownload(wb, `Uretim-Listesi-${todayISO()}.xlsx`);
 }
 async function printProductionList(){
   if(!window.jspdf){ showToast('PDF kütüphanesi yüklenemedi — internet bağlantınızı kontrol edin'); return; }
-  const rows = computeProductionListRows();
-  if(rows.length===0){ showToast('Üretim listesi boş'); return; }
+  const groups = computeProductionListGroups();
+  if(groups.length===0){ showToast('Üretim listesi boş'); return; }
+  showToast('PDF hazırlanıyor…');
+  const thumbs = await loadThumbsForPairs(groups, 260);
 
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({unit:'mm', format:'a4'});
@@ -3584,32 +3691,46 @@ async function printProductionList(){
   y += 18;
   doc.setDrawColor(30,30,30); doc.line(margin, y, pageW-margin, y); y += 7;
 
-  doc.setFont('helvetica','bold'); doc.setFontSize(7.5); doc.setTextColor(130,130,130);
-  doc.text('REF', margin, y);
-  doc.text('COLOR', margin+35, y);
-  doc.text('SIZE', margin+90, y);
-  doc.text('QTY NEEDED', pageW-margin-45, y);
-  doc.text('ORDERS', pageW-margin, y, {align:'right'});
-  doc.setTextColor(0,0,0);
-  y += 3;
-  doc.setDrawColor(220,220,220); doc.line(margin, y, pageW-margin, y);
-  y += 5;
-
-  rows.forEach(r=>{
-    if(y > pageH - margin - 8){ doc.addPage(); y = margin; }
-    doc.setFont('helvetica','bold'); doc.setFontSize(9);
-    doc.text(r.refNo, margin, y);
-    doc.setFont('helvetica','normal');
-    doc.text(r.colorName, margin+35, y);
-    doc.text(r.sizeLabel, margin+90, y);
-    doc.setFont('helvetica','bold');
-    doc.text(`${r.totalShort} ${unitForRefNo(r.refNo)}`, pageW-margin-45, y);
-    doc.setFont('helvetica','normal'); doc.setFontSize(7.5); doc.setTextColor(110,110,110);
-    doc.text(r.orders.join(', '), pageW-margin, y, {align:'right', maxWidth:55});
+  const IMG = 20, xRef = margin+IMG+4, xColor = margin+IMG+26, xSizes = margin+IMG+58, xQty = pageW-margin-48;
+  function header(){
+    doc.setFont('helvetica','bold'); doc.setFontSize(7.5); doc.setTextColor(130,130,130);
+    doc.text('IMAGE', margin, y);
+    doc.text('REF', xRef, y);
+    doc.text('COLOR', xColor, y);
+    doc.text('SIZES (size: qty)', xSizes, y);
+    doc.text('QTY NEEDED', xQty, y);
+    doc.text('ORDERS', pageW-margin, y, {align:'right'});
     doc.setTextColor(0,0,0);
-    y += 7;
-    doc.setDrawColor(235,235,235); doc.line(margin, y-2.5, pageW-margin, y-2.5);
+    y += 3;
+    doc.setDrawColor(220,220,220); doc.line(margin, y, pageW-margin, y);
+    y += 3;
+  }
+  header();
+  let grand = 0;
+  groups.forEach(g=>{
+    const rowH = IMG + 4;
+    if(y + rowH > pageH - margin - 8){ doc.addPage(); y = margin; header(); }
+    pdfDrawThumb(doc, thumbs[thumbKey(g.refNo, g.colorName)], margin, y, IMG, IMG);
+    const ty = y + 6;
+    doc.setFont('helvetica','bold'); doc.setFontSize(9.5);
+    doc.text(String(g.refNo), xRef, ty);
+    doc.setFont('helvetica','normal'); doc.setFontSize(9);
+    doc.text(doc.splitTextToSize(trPdf(g.colorName), 30)[0]||'', xColor, ty);
+    doc.setFontSize(8.5);
+    doc.text(doc.splitTextToSize(g.sizes.map(s=>`${s.sizeLabel}: ${s.qty}`).join('   '), xQty-xSizes-4).slice(0,3), xSizes, ty);
+    doc.setFont('helvetica','bold'); doc.setFontSize(10);
+    doc.text(`${g.total} ${unitForRefNo(g.refNo)}`, xQty, ty);
+    doc.setFont('helvetica','normal'); doc.setFontSize(7.5); doc.setTextColor(110,110,110);
+    doc.text(doc.splitTextToSize(g.orders.join(', '), 30).slice(0,4), pageW-margin, ty, {align:'right'});
+    doc.setTextColor(0,0,0);
+    grand += g.total;
+    y += rowH;
+    doc.setDrawColor(235,235,235); doc.line(margin, y-2, pageW-margin, y-2);
   });
+  if(y > pageH - margin - 12){ doc.addPage(); y = margin; }
+  y += 3;
+  doc.setFont('helvetica','bold'); doc.setFontSize(10);
+  doc.text('TOTAL: ' + grand, xQty, y);
 
   addPdfFooterToAllPages(doc, pageW, pageH, margin, 'Uretim Listesi ' + todayISO(), 'Sayfa');
   doc.save(`Uretim-Listesi-${todayISO()}.pdf`);
@@ -3651,6 +3772,7 @@ async function downloadPackingList(orderId){
   if(!order) return;
   if(!window.jspdf){ showToast('PDF kütüphanesi yüklenemedi — internet bağlantınızı kontrol edin'); return; }
   const c = customerById(order.customerId);
+  showToast('PDF hazırlanıyor…');
 
   const byRef = {};
   order.lines.forEach(l=>{
@@ -3662,6 +3784,8 @@ async function downloadPackingList(orderId){
     ...m,
     colors: Object.values(m.colors).sort((a,b)=>a.colorName.localeCompare(b.colorName)).map(cl=>({...cl, sizes:[...cl.sizes].sort(naturalSizeSort)}))
   })).sort((a,b)=>padRef(a.refNo).localeCompare(padRef(b.refNo)));
+  const thumbs = await loadThumbsForPairs(order.lines.map(l=>({refNo:l.refNo, colorName:l.colorName})), 260);
+  const IMG = 20;
 
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({unit:'mm', format:'a4'});
@@ -3697,13 +3821,13 @@ async function downloadPackingList(orderId){
     const colorBlocks = m.colors.map(cl=>{
       const sizeText = cl.sizes.map(s=>`${s.sizeLabel}:${s.qty} (${s.barcode})`).join('   ');
       const lines = doc.splitTextToSize(sizeText, colBoxW-4);
-      return {...cl, lines};
+      return {...cl, lines, thumb: thumbs[thumbKey(m.refNo, cl.colorName)]};
     });
     const colorRows = [];
     for(let i=0;i<colorBlocks.length;i+=colsPerRow) colorRows.push(colorBlocks.slice(i,i+colsPerRow));
 
     let neededH = 7;
-    colorRows.forEach(row=>{ neededH += 4 + Math.max(...row.map(cb=>cb.lines.length))*3.2 + 2; });
+    colorRows.forEach(row=>{ neededH += IMG + 1.5 + 4 + Math.max(...row.map(cb=>cb.lines.length))*3.2 + 2; });
 
     if(y + neededH > pageH - margin){ doc.addPage(); y = margin; }
 
@@ -3717,14 +3841,16 @@ async function downloadPackingList(orderId){
       let x = margin;
       const maxLines = Math.max(...row.map(cb=>cb.lines.length));
       row.forEach(cb=>{
+        pdfDrawThumb(doc, cb.thumb, x, y, colBoxW-6, IMG);
+        const ty = y + IMG + 1.5;
         doc.setFont('helvetica','bold'); doc.setFontSize(7.5); doc.setTextColor(35,44,42);
-        doc.text(trPdf(cb.colorName), x, y+3);
+        doc.text(trPdf(cb.colorName), x, ty+3);
         doc.setFont('helvetica','normal'); doc.setFontSize(6.5); doc.setTextColor(110,110,110);
-        cb.lines.forEach((line,li)=> doc.text(line, x, y+3+3.2*(li+1)));
+        cb.lines.forEach((line,li)=> doc.text(line, x, ty+3+3.2*(li+1)));
         doc.setTextColor(0,0,0);
         x += colBoxW;
       });
-      y += 4 + maxLines*3.2 + 2;
+      y += IMG + 1.5 + 4 + maxLines*3.2 + 2;
     });
 
     y += 1;
@@ -3743,47 +3869,67 @@ async function downloadOrderProforma(orderId){
   const doc = await buildOrderProformaPDF(order);
   doc.save(`Proforma-${order.orderNo}.pdf`);
 }
-function downloadOrderProformaExcel(orderId){
+async function downloadOrderProformaExcel(orderId){
   const order = state.orders.find(o=>o.id===orderId);
   if(!order) return;
-  if(!window.XLSX){ showToast('Excel kütüphanesi yüklenemedi — internet bağlantınızı kontrol edin'); return; }
+  if(!window.ExcelJS){ showToast('Excel kütüphanesi yüklenemedi — internet bağlantınızı kontrol edin'); return; }
+  showToast('Excel hazırlanıyor…');
   const c = customerById(order.customerId);
-  const byRef = {};
+  // Bir satır = bir model + renk (resim o renge ait). Fiyat modelden gelir.
+  const groups = {};
   order.lines.forEach(l=>{
-    if(!byRef[l.refNo]) byRef[l.refNo] = { refNo:l.refNo, unitPrice:l.unitPrice, unit:unitForRefNo(l.refNo), colors:{} };
-    if(!byRef[l.refNo].colors[l.colorName]) byRef[l.refNo].colors[l.colorName] = { colorName:l.colorName, sizes:[] };
-    byRef[l.refNo].colors[l.colorName].sizes.push({sizeLabel:l.sizeLabel, qty:l.qty});
+    const k = l.refNo+'::'+l.colorName;
+    if(!groups[k]) groups[k] = {refNo:l.refNo, colorName:l.colorName, unitPrice:l.unitPrice, unit:unitForRefNo(l.refNo), sizes:[]};
+    groups[k].sizes.push({sizeLabel:l.sizeLabel, qty:l.qty});
   });
-  const modelRows = Object.values(byRef).map(m=>({
-    ...m,
-    colors: Object.values(m.colors).sort((a,b)=>a.colorName.localeCompare(b.colorName)).map(cl=>({...cl, sizes:[...cl.sizes].sort(naturalSizeSort)}))
-  })).sort((a,b)=>padRef(a.refNo).localeCompare(padRef(b.refNo)));
+  const rowsData = Object.values(groups).map(g=>({...g, sizes:[...g.sizes].sort(naturalSizeSort), qty:g.sizes.reduce((s,x)=>s+x.qty,0)}))
+    .sort((a,b)=> padRef(a.refNo).localeCompare(padRef(b.refNo)) || a.colorName.localeCompare(b.colorName));
+  const thumbs = await loadThumbsForPairs(rowsData, 200);
+  const isTL = isTLCust(order.customerId);
+  const money = isTL ? '#,##0.00 "TL"' : '"$"#,##0.00';
 
-  const rows = [
-    ['PROFORMA INVOICE'], ['No', order.orderNo||''], ['Date', fmtDateOrder(order.createdAt)],
-    ['Customer', customerName(c)], [],
-    ['Ref', 'Colors (color: sizes)', 'Total Qty', 'Unit', 'Unit Price', 'Line Total']
-  ];
-  modelRows.forEach(m=>{
-    const totalQty = m.colors.reduce((s,cl)=>s+cl.sizes.reduce((s2,x)=>s2+x.qty,0),0);
-    const colorsText = m.colors.map(cl=> cl.colorName + ': ' + cl.sizes.map(s=>`${s.sizeLabel}:${s.qty}`).join(', ')).join('\n');
-    rows.push([m.refNo, colorsText, totalQty, m.unit, m.unitPrice, totalQty*m.unitPrice]);
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('Proforma');
+  ws.columns = [{width:13},{width:10},{width:14},{width:26},{width:10},{width:7},{width:12},{width:13}];
+  ws.getCell('A1').value = 'PROFORMA INVOICE'; ws.getCell('A1').font = {bold:true, size:14};
+  ws.getCell('A2').value = 'No'; ws.getCell('B2').value = order.orderNo||'';
+  ws.getCell('A3').value = 'Date'; ws.getCell('B3').value = fmtDateOrder(order.createdAt);
+  ws.getCell('A4').value = 'Customer'; ws.getCell('B4').value = customerName(c) + (c && c.firma && c.adSoyad ? ' — '+c.firma : '') + (c && c.country ? ' ('+c.country+')' : '');
+  ['A2','A3','A4'].forEach(a=>ws.getCell(a).font = {bold:true});
+  const hr = 6;
+  const hdr = ws.getRow(hr);
+  hdr.values = ['Image','Ref','Color','Sizes (size: qty)','Qty','Unit','Unit Price','Amount'];
+  xlsHeaderStyle(hdr);
+  rowsData.forEach((g,i)=>{
+    const rn = hr+1+i;
+    const row = ws.getRow(rn);
+    row.values = ['', g.refNo, g.colorName, g.sizes.map(s=>`${s.sizeLabel}: ${s.qty}`).join('   '), g.qty, g.unit, g.unitPrice, {formula:`E${rn}*G${rn}`}];
+    row.height = 62;
+    row.eachCell({includeEmpty:true}, cc=>{ cc.alignment = {vertical:'middle', wrapText:true}; cc.border = {bottom:{style:'thin', color:{argb:'FFDDDDDD'}}}; });
+    row.getCell(7).numFmt = money; row.getCell(8).numFmt = money;
+    xlsPutThumb(wb, ws, thumbs[thumbKey(g.refNo, g.colorName)], 0, rn-1, 76);
   });
-  const subtotal = orderLineSubtotal(order), discountAmt = orderDiscountAmount(order), total = orderTotal(order), returned = orderReturnedAmount(order), balance = orderBalance(order);
-  rows.push([]);
-  rows.push(['', '', '', '', 'Subtotal', subtotal]);
-  if(discountAmt>0) rows.push(['', '', '', '', 'Discount', -discountAmt]);
-  rows.push(['', '', '', '', 'Total', total]);
-  if((Number(order.deposit)||0)>0) rows.push(['', '', '', '', 'Deposit Paid', -order.deposit]);
-  if(returned>0) rows.push(['', '', '', '', 'Returned', -returned]);
-  rows.push(['', '', '', '', balance<-0.004 ? 'Balance Due (Alacaklı — Fazla Ödeme)' : 'Balance Due', balance]);
-
-  const ws = XLSX.utils.aoa_to_sheet(rows);
-  ws['!cols'] = [{wch:10},{wch:40},{wch:10},{wch:8},{wch:12},{wch:12}];
-  Object.keys(ws).forEach(cell=>{ if(cell[0]==='B' && ws[cell].v && String(ws[cell].v).indexOf('\n')>-1){ ws[cell].s = {alignment:{wrapText:true}}; } });
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Proforma');
-  XLSX.writeFile(wb, `Proforma-${order.orderNo}.xlsx`);
+  const last = hr + rowsData.length;
+  let r = last + 2;
+  const subtotalRow = r;
+  function tot(label, value, bold, fmt){
+    const row = ws.getRow(r);
+    row.getCell(7).value = label; row.getCell(7).font = {bold:!!bold}; row.getCell(7).alignment = {horizontal:'right'};
+    row.getCell(8).value = value; row.getCell(8).numFmt = fmt || money; row.getCell(8).font = {bold:!!bold};
+    r++;
+  }
+  const discountAmt = orderDiscountAmount(order), returned = orderReturnedAmount(order), balance = orderBalance(order);
+  ws.getRow(r).getCell(4).value = 'Total Quantity'; ws.getRow(r).getCell(4).alignment = {horizontal:'right'};
+  ws.getRow(r).getCell(5).value = {formula:`SUM(E${hr+1}:E${last})`}; ws.getRow(r).getCell(5).font = {bold:true};
+  tot('Subtotal', {formula:`SUM(H${hr+1}:H${last})`});
+  const r2 = n=>Math.round(n*100)/100;
+  if(discountAmt>0) tot('Discount', -r2(discountAmt));
+  tot('Total', r2(orderTotal(order)), true);
+  if((Number(order.deposit)||0)>0) tot('Deposit Paid', -order.deposit);
+  if(returned>0) tot('Returned', -r2(returned));
+  tot(balance<-0.004 ? 'Balance Due (Alacaklı — Fazla Ödeme)' : 'Balance Due', r2(balance), true);
+  if(order.notes){ r++; ws.getRow(r).getCell(1).value = 'Note: ' + order.notes; ws.mergeCells(r,1,r,8); ws.getRow(r).getCell(1).alignment = {wrapText:true}; ws.getRow(r).height = 30; }
+  await xlsDownload(wb, `Proforma-${order.orderNo}.xlsx`);
 }
 async function shareOrderProforma(orderId, channel){
   const order = state.orders.find(o=>o.id===orderId);

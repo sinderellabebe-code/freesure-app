@@ -3419,10 +3419,114 @@ function orderCustomerLabel(o){
   const name = c ? (c.adSoyad && c.firma ? c.adSoyad+' ('+c.firma+')' : (c.adSoyad||c.firma||'')) : (o.customerName||o.cariAd||'');
   return {code, name};
 }
+// ---------- Resimli depocu listesi (PDF, fiyatsız) ----------
+const __outThumbCache = {};
+async function loadOutputThumb(url, maxPx){
+  if(!url) return null;
+  maxPx = maxPx || 260;
+  const key = maxPx + '|' + url;
+  if(__outThumbCache[key] !== undefined) return __outThumbCache[key];
+  try{
+    let src = url;
+    if(window.fsDataUrl) src = await window.fsDataUrl(url);
+    if(!src){ __outThumbCache[key] = null; return null; }
+    const img = await new Promise((res, rej)=>{ const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = ()=>res(im); im.onerror = rej; im.src = src; });
+    const sc = Math.min(1, maxPx / Math.max(img.naturalWidth||1, img.naturalHeight||1));
+    const w = Math.max(1, Math.round((img.naturalWidth||1)*sc)), h = Math.max(1, Math.round((img.naturalHeight||1)*sc));
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const cx = cv.getContext('2d'); cx.fillStyle = '#ffffff'; cx.fillRect(0,0,w,h); cx.drawImage(img, 0, 0, w, h);
+    const out = { dataUrl: cv.toDataURL('image/jpeg', 0.82), w, h };
+    __outThumbCache[key] = out; return out;
+  }catch(e){ __outThumbCache[key] = null; return null; }
+}
+async function depoPackingListPdf(orderId){
+  const order = (state.pendingPackingOrders||[]).find(o=>o.id===orderId);
+  if(!order){ showToast('Sipariş bulunamadı — sayfayı yenileyip tekrar deneyin'); return; }
+  if(!window.jspdf){ showToast('PDF kütüphanesi yüklenemedi — internet bağlantınızı kontrol edin'); return; }
+  showToast('Depocu listesi hazırlanıyor…', true);
+  try{
+    const shipped = order.shippedQuantities || {};
+    // Model + renk grupları, her grupta bedenler (barkod sırasıyla)
+    const groups = {};
+    [...order.lines].sort(naturalOrderLineSort).forEach(l=>{
+      const k = padRef(l.refNo)+'::'+normColor(l.colorName);
+      if(!groups[k]) groups[k] = {refNo:l.refNo, colorName:l.colorName, lines:[]};
+      groups[k].lines.push(l);
+    });
+    const list = Object.values(groups);
+    // Resimler
+    const urls = list.map(g=>imageForRefColor(g.refNo, g.colorName)).filter(Boolean);
+    if(urls.length && window.fsPrefetchImages) await window.fsPrefetchImages(urls);
+    for(const g of list){ const u = imageForRefColor(g.refNo, g.colorName); g.thumb = u ? await loadOutputThumb(u, 260) : null; }
+
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({unit:'mm', format:'a4'});
+    doc.addFileToVFS('DejaVuSans.ttf', KAT_FONT_REG); doc.addFont('DejaVuSans.ttf','DejaVu','normal');
+    doc.addFileToVFS('DejaVuSans-Bold.ttf', KAT_FONT_BOLD); doc.addFont('DejaVuSans-Bold.ttf','DejaVu','bold');
+    const pageW = 210, pageH = 297, margin = 12;
+    const cl = orderCustomerLabel(order);
+    let y = margin;
+    if(state.logo){ try{ const ls = await katDataUrlSize(state.logo); const r = ls.w/ls.h; let h = 11, w = 11*r; if(w>32){ w = 32; h = 32/r; } doc.addImage(state.logo,'PNG',pageW-margin-w,y-2,w,h); }catch(e){} }
+    doc.setFont('DejaVu','bold'); doc.setFontSize(17); doc.text('DEPOCU LİSTESİ', margin, y+5);
+    doc.setFont('DejaVu','normal'); doc.setFontSize(9); doc.setTextColor(90);
+    doc.text('Sipariş No: ' + (order.orderNo||'') + '     Tarih: ' + fmtDateOrder(order.createdAt) + '     Yazdırma: ' + new Date().toLocaleDateString('tr-TR'), margin, y+11);
+    doc.setTextColor(0);
+    if(cl.code || cl.name){ doc.setFont('DejaVu','bold'); doc.setFontSize(10); doc.text(((cl.code?cl.code+'  ':'') + (cl.name||'')).trim(), margin, y+17); }
+    y += 22;
+    doc.setDrawColor(30); doc.setLineWidth(0.4); doc.line(margin, y, pageW-margin, y); doc.setLineWidth(0.2);
+    y += 5;
+
+    const IMG = 24, xRef = margin+IMG+4, xSize = margin+IMG+46, xBc = xSize+14, xReq = xBc+44, xRem = xReq+18, xStk = xRem+18, xBox = pageW-margin-5;
+    const LH = 6.2;
+    function header(){
+      doc.setFont('DejaVu','bold'); doc.setFontSize(7); doc.setTextColor(120);
+      doc.text('RESİM', margin, y); doc.text('MODEL / RENK', xRef, y); doc.text('BEDEN', xSize, y); doc.text('BARKOD', xBc, y);
+      doc.text('İSTENEN', xReq, y); doc.text('KALAN', xRem, y); doc.text('STOK', xStk, y); doc.text('✓', xBox+1.6, y, {align:'center'});
+      doc.setTextColor(0); y += 2.5; doc.setDrawColor(210); doc.line(margin, y, pageW-margin, y); y += 3;
+    }
+    header();
+    let totReq = 0, totRem = 0;
+    for(const g of list){
+      const blockH = Math.max(IMG, g.lines.length*LH + 2) + 3;
+      if(y + blockH > pageH - margin - 10){ doc.addPage(); y = margin; header(); }
+      doc.setDrawColor(225); doc.rect(margin, y, IMG, IMG);
+      if(g.thumb){ const sc = Math.min(IMG/g.thumb.w, IMG/g.thumb.h)*0.92, iw = g.thumb.w*sc, ih = g.thumb.h*sc; try{ doc.addImage(g.thumb.dataUrl,'JPEG',margin+(IMG-iw)/2,y+(IMG-ih)/2,iw,ih,undefined,'FAST'); }catch(e){} }
+      doc.setFont('DejaVu','bold'); doc.setFontSize(11); doc.text(String(g.refNo), xRef, y+5);
+      doc.setFont('DejaVu','normal'); doc.setFontSize(9); doc.text(doc.splitTextToSize(g.colorName||'', xSize-xRef-3).slice(0,2), xRef, y+10);
+      let ly = y + 4.5;
+      g.lines.forEach(l=>{
+        const sh = shipped[l.barcode]||0, rem = Math.max(0, l.qty - sh), stk = stockForBarcode(l.barcode, 0);
+        totReq += l.qty; totRem += rem;
+        doc.setFont('DejaVu','bold'); doc.setFontSize(10); doc.text(String(l.sizeLabel||''), xSize, ly);
+        doc.setFont('DejaVu','normal'); doc.setFontSize(8.5); doc.text(String(l.barcode||''), xBc, ly);
+        doc.setFontSize(9.5); doc.text(String(l.qty), xReq, ly);
+        doc.setFont('DejaVu','bold'); doc.text(rem>0 ? String(rem) : '✓', xRem, ly);
+        doc.setFont('DejaVu','normal'); if(stk < rem) doc.setTextColor(200,40,40); doc.text(String(stk), xStk, ly); doc.setTextColor(0);
+        doc.setDrawColor(120); doc.rect(xBox, ly-3.4, 3.8, 3.8);
+        ly += LH;
+      });
+      y += blockH;
+      doc.setDrawColor(232); doc.line(margin, y-1.5, pageW-margin, y-1.5);
+    }
+    if(y > pageH - margin - 26){ doc.addPage(); y = margin; }
+    y += 3;
+    doc.setFont('DejaVu','bold'); doc.setFontSize(10);
+    doc.text('Toplam istenen: ' + totReq + '     Kalan: ' + totRem, margin, y);
+    y += 12;
+    doc.setFont('DejaVu','normal'); doc.setFontSize(9);
+    doc.text('Hazırlayan: ..............................', margin, y);
+    doc.text('Kontrol eden: ..............................', pageW/2, y);
+    const n = doc.internal.getNumberOfPages();
+    for(let i=1;i<=n;i++){ doc.setPage(i); doc.setFont('DejaVu','normal'); doc.setFontSize(8); doc.setTextColor(150);
+      doc.text((order.orderNo||'') + '   ·   ' + i + ' / ' + n, pageW/2, pageH-6, {align:'center'}); doc.setTextColor(0); }
+    doc.save('Depocu-Listesi-' + (order.orderNo||'siparis') + '.pdf');
+    showToast('Depocu listesi indirildi');
+  }catch(e){ console.error(e); showToast('PDF oluşturulamadı: ' + (e && e.message || e)); }
+}
 function renderPendingOrdersModal(){
   const orders = state.pendingPackingOrders;
   return `<div class="overlay" onmousedown="if(event.target===event.currentTarget) closeModal()">
-    <div class="modal wide" style="max-width:640px">
+    <div class="modal wide" style="max-width:720px">
       <h2>Bekleyen Siparişler</h2>
       <p style="color:var(--muted);font-size:12px;margin:-6px 0 12px">Bir siparişi hazırlamaya başlamak veya kaldığınız yerden devam etmek için sağdaki düğmeye tıklayın.</p>
       ${orders.length===0 ? `<div class="empty"><h3>Bekleyen sipariş yok</h3><p>Onaylanmış, hazırlanmayı bekleyen bir sipariş bulunmuyor.</p></div>` : `
@@ -3443,7 +3547,7 @@ function renderPendingOrdersModal(){
             <td class="depo-td-muted">${fmtDateOrder(o.createdAt)}</td>
             <td>${o.lines.length} kalem</td>
             <td>${isPartial ? `<span class="chip other" style="background:var(--warn-bg,#FBF0D6);color:var(--warn,#B98A1E)" title="Kısmen hazırlandı, eksik kaldı">⚠ ${totalShipped}/${totalNeeded} hazırlandı</span>` : (hasDraft ? `<span class="chip other" title="Taslak ilerleme var, henüz kaydedilmedi">⏸ ${totalDraft}/${totalNeeded} taslak</span>` : `<span class="depo-td-muted">Başlanmadı</span>`)}</td>
-            <td><button class="btn small primary" onclick="event.stopPropagation();openPackOrderModal('${o.id}')">${(isPartial||hasDraft)?'Devam Et':'Hazırla'}</button></td>
+            <td style="white-space:nowrap"><button class="btn small ghost" title="Resimli depocu listesi (PDF)" onclick="event.stopPropagation();depoPackingListPdf('${o.id}')">🖨 Liste</button> <button class="btn small primary" onclick="event.stopPropagation();openPackOrderModal('${o.id}')">${(isPartial||hasDraft)?'Devam Et':'Hazırla'}</button></td>
           </tr>`;
           }).join('')}
           </tbody>
@@ -3466,7 +3570,7 @@ function renderPackOrderModal(){
     <div class="modal wide">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
         <div><h2 style="margin:0">Sipariş Hazırla — ${esc(order.orderNo)}</h2>${(()=>{const cl=orderCustomerLabel(order); return cl.code||cl.name ? `<div style="font-size:13px;margin-top:4px"><b>${esc(cl.code)}</b> ${esc(cl.name)}</div>` : '';})()}</div>
-        <button class="btn small ghost" ${running?'disabled':''} onclick="closePackOrderModal()">← Geri</button>
+        <div style="display:flex;gap:6px"><button class="btn small ghost" ${running?'disabled':''} onclick="depoPackingListPdf('${order.id}')">🖨 Resimli Liste (PDF)</button><button class="btn small ghost" ${running?'disabled':''} onclick="closePackOrderModal()">← Geri</button></div>
       </div>
       <div class="field">
         <label>Barkod Okut</label>
