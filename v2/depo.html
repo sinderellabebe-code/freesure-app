@@ -3599,8 +3599,8 @@ async function depoPackingListPdf(orderId){
     doc.text('Hazırlayan: ..............................', margin, y);
     doc.text('Kontrol eden: ..............................', pageW/2, y);
     const n = doc.internal.getNumberOfPages();
-    for(let i=1;i<=n;i++){ doc.setPage(i); doc.setFont('DejaVu','normal'); doc.setFontSize(8); doc.setTextColor(150);
-      doc.text((order.orderNo||'') + '   ·   ' + i + ' / ' + n, pageW/2, pageH-6, {align:'center'}); doc.setTextColor(0); }
+    for(let i=1;i<=n;i++){ doc.setPage(i); doc.setFont('DejaVu','bold'); doc.setFontSize(10); doc.setTextColor(0); // yazıcıda okunsun diye tam siyah
+      doc.text((order.orderNo||'') + '   ·   Sayfa ' + i + ' / ' + n, pageW/2, pageH-6, {align:'center'}); }
     doc.save('Depocu-Listesi-' + (order.orderNo||'siparis') + '.pdf');
     showToast('Depocu listesi indirildi');
   }catch(e){ console.error(e); showToast('PDF oluşturulamadı: ' + (e && e.message || e)); }

@@ -2629,7 +2629,7 @@ function addPdfFooterToAllPages(doc, pageW, pageH, margin, label, pageWord){
     doc.setTextColor(150,140,120);
     doc.text(PDF_CONTACT_EMAIL, pageW/2 + 3, y, {align:'left'});
     // Page numbering: "<order no> - <customer>  |  Page 2 / 5" (helps keep multi-page printouts together)
-    doc.setFont('helvetica','bold'); doc.setFontSize(8.5); doc.setTextColor(60,60,60);
+    doc.setFont('helvetica','bold'); doc.setFontSize(9.5); doc.setTextColor(0,0,0); // yazıcıda okunsun diye tam siyah
     doc.text((label ? trPdf(label) + '   |   ' : '') + pageWord + ' ' + p + ' / ' + totalPages, pageW/2, y+5.5, {align:'center'});
     doc.setFont('helvetica','normal'); doc.setTextColor(0,0,0);
   }
