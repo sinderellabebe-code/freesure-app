@@ -1235,6 +1235,19 @@ async function closeStockCountModal(){
   }
   state.modalMode = null; render();
 }
+// Gönderim sunucuya ulaştı mı? (bu kullanıcının, gönderim başladıktan sonraki kayıtlarında aynı barkod+adetler var mı)
+async function scBatchLanded(items, sinceMs){
+  try{
+    const ap = '&authUser=' + encodeURIComponent(session.username) + '&authHash=' + encodeURIComponent(session.passwordHash);
+    const d = await fetch(API_URL + '?action=getActiveStockCount' + ap).then(r=>r.json());
+    if(!(d && d.ok && d.entries)) return false;
+    // sinceMs = gönderimden önce bilinen kayıt id'leri; yalnızca YENİ kayıtlara bak (eski bir gönderimle karışmasın)
+    const mine = d.entries.filter(e=>e.countedBy===session.displayName && !sinceMs.has(e.id));
+    const ok = items.every(it=>mine.some(e=>e.barcode===it.barcode && Number(e.countedQty)===Number(it.countedQty)));
+    if(ok) state.stockCountSubmittedEntries = d.entries;
+    return ok;
+  }catch(e){ return false; }
+}
 // Yönetici için: sunucudaki sayım kayıtlarını tazele (depocu bazında özet anlık görünsün)
 async function refreshStockCountEntries(){
   try{
@@ -1366,17 +1379,34 @@ function cancelStockCountUnknown(){
   render();
   setTimeout(()=>{ const el=document.getElementById('sc-scan-input'); if(el) el.focus(); }, 60);
 }
-function confirmStockCountUnknown(){
+async function confirmStockCountUnknown(){
+  if(state.stockCountDefining) return;
   const barcode = state.stockCountUnknownBarcode;
   const refNo = document.getElementById('sc-new-ref').value.trim();
   const colorName = document.getElementById('sc-new-color').value.trim().toUpperCase();
   const sizeLabel = document.getElementById('sc-new-size').value.trim();
-  if(!refNo && !colorName){ showToast('En az referans veya renk bilgisi girin'); return; }
-  // Register it locally (in-memory) so it behaves like any other known barcode for the rest of
-  // this session — the actual Depo kaydı (warehouseItem) only gets created server-side once the
-  // count is finalized and applied, exactly like a normal counted item with 0 prior stock.
+  const gender = (document.getElementById('sc-new-gender')||{}).value || '';
+  const season = (document.getElementById('sc-new-season')||{}).value || '';
+  if(!refNo || !colorName || !sizeLabel){ showToast('Referans, renk ve beden zorunlu'); return; }
+  const dec = decodeBarcode(barcode);
+  if(dec){
+    const diffs = [];
+    if(padRef(refNo)!==padRef(dec.refNo)) diffs.push('referans');
+    if(dec.colorName && normColor(colorName)!==normColor(dec.colorName)) diffs.push('renk');
+    if(dec.sizeLabel && sizeNumberOnly(sizeLabel)!==dec.size) diffs.push('beden');
+    if(diffs.length && !confirm('Bu barkod sisteme göre '+detailRefLabel(dec.refNo, dec.colorName, dec.sizeLabel)+' ürünüdür, ama girdiğiniz '+diffs.join('/')+' farklı.\n\nYanlış etiketle kaydedilirse aynı üründen iki kayıt oluşur. Yine de bu bilgiyle kaydedilsin mi?')) return;
+  }
+  const knownProduct = state.products.find(p=>padRef(p.refNo)===padRef(refNo));
+  if(!(gender || (knownProduct && knownProduct.gender)) || !(season || (knownProduct && knownProduct.season))){
+    if(!confirm('Cinsiyet veya sezon girilmedi. Wix ve pazaryerleri için gerekli; sonra ✎ düğmesiyle de girebilirsiniz.\n\nYine de devam edilsin mi?')) return;
+  }
+  // Depo girişindeki gibi: gerçek depo kaydını (0 stokla) HEMEN aç — bilgiler sayım bitimini beklemeden kalıcı olsun.
+  state.stockCountDefining = true; render();
   const item = { barcode, refNo, colorName, sizeLabel, stock: 0 };
   if(!state.warehouseItems.find(w=>w.barcode===barcode)) state.warehouseItems.push(item);
+  try{ await persistNewWarehouseItem(item); await applyProductAttrs(refNo, gender, season); showToast('Depo kaydı açıldı: ' + refNo + ' ' + colorName + ' ' + sizeLabel); }
+  catch(e){ showToast('Depo kaydı açılamadı — sayıma eklendi, sayımdan sonra kontrol edin'); }
+  state.stockCountDefining = false;
   state.stockCountUnknownBarcode = null;
   if(!state.stockCountLocalEntries[barcode]){
     state.stockCountLocalEntries[barcode] = {barcode, refNo, colorName, sizeLabel, countedQty:0};
@@ -1410,13 +1440,17 @@ function setStockCountLocalQty(barcode, val){
   scAfterLocalChange();
 }
 async function submitStockCountLocalEntries(auto){
-  if(state.stockCountSubmitting) return;               // aynı anda iki gönderim olmasın
+  if(state.stockCountSubmitting){                      // aynı anda iki gönderim olmasın
+    if(!auto){ state.stockCountSendAgain = true; showToast('Otomatik gönderim sürüyor — bittiğinde kalanlar da hemen gönderilecek'); }
+    return;
+  }
   if(scAutoSendTimer){ clearTimeout(scAutoSendTimer); scAutoSendTimer = null; }
   if(!state.activeStockCount) return;
   // Gönderilecek anlık görüntü (gönderim sürerken okutulanlar ayrı kalır, silinmez)
   const items = Object.values(state.stockCountLocalEntries).filter(i=>(Number(i.countedQty)||0)>0).map(i=>({...i}));
   if(items.length===0){ if(!auto) showToast('Gönderilecek bir sayım yok'); return; }
   state.stockCountSubmitting = true;
+  const sendStartedAt = new Set((state.stockCountSubmittedEntries||[]).map(e=>e.id)); // gönderimden önce bilinen kayıtlar
   scSaveLocal();
   if(!auto){ state.stockCountRunning = true; render(); }
   try{
@@ -1424,7 +1458,10 @@ async function submitStockCountLocalEntries(auto){
       method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'},
       body: JSON.stringify({action:'submitStockCountEntries', auth:{username:session.username, passwordHash:session.passwordHash}, countId: state.activeStockCount.id, entries: items, countedBy: session.displayName})
     }, 30000);
-    const data = await res.json();
+    let data = null;
+    try{ data = await res.json(); }catch(e){ data = null; }
+    // Cevap gelmediyse/bozuksa: gönderim sunucuya ulaşmış olabilir — tekrar göndermeden önce sunucudan kontrol et (çift sayımı önler)
+    if(!(data && data.ok) && await scBatchLanded(items, sendStartedAt)) data = {ok:true};
     if(data && data.ok){
       // Sadece gönderilen miktarları düş; gönderim sırasında yeni okutulanlar kalır
       items.forEach(it=>{ const cur = state.stockCountLocalEntries[it.barcode]; if(!cur) return; cur.countedQty = (Number(cur.countedQty)||0) - (Number(it.countedQty)||0); if(cur.countedQty<=0) delete state.stockCountLocalEntries[it.barcode]; });
@@ -1436,8 +1473,15 @@ async function submitStockCountLocalEntries(auto){
     } else {
       showToast('Gönderilemedi — okutmalar bu cihazda saklandı, tekrar deneyin');
     }
-  }catch(e){ showToast('Sunucuya bağlanılamadı — okutmalar bu cihazda saklandı'+(typeof e!=='undefined'&&e&&e.message?' ('+e.message+')':'')); }
+  }catch(e){
+    // Zaman aşımı: istek sunucuya ulaşmış olabilir — önce kontrol et, ulaştıysa yerelden düş
+    if(await scBatchLanded(items, sendStartedAt)){
+      items.forEach(it=>{ const cur = state.stockCountLocalEntries[it.barcode]; if(!cur) return; cur.countedQty = (Number(cur.countedQty)||0) - (Number(it.countedQty)||0); if(cur.countedQty<=0) delete state.stockCountLocalEntries[it.barcode]; });
+      scSaveLocal(); showToast('Gönderim sunucuya ulaşmış — kaydedildi');
+    } else showToast('Sunucuya bağlanılamadı — okutmalar bu cihazda saklandı'+(typeof e!=='undefined'&&e&&e.message?' ('+e.message+')':''));
+  }
   state.stockCountSubmitting = false;
+  if(state.stockCountSendAgain){ state.stockCountSendAgain = false; if(stockCountLocalTotal()>0) setTimeout(()=>submitStockCountLocalEntries(false), 300); }
   state.stockCountRunning = false;
   if(stockCountLocalTotal()>0 && !scAutoSendTimer) scAutoSendTimer = setTimeout(()=>submitStockCountLocalEntries(true), SC_AUTO_SEND_MS);
   if(state.modalMode==='stockCount' || !auto) render();
@@ -5111,15 +5155,17 @@ function renderStockCountMainView(){
         <div class="bulk-result error" style="display:block;text-align:center;font-size:14px;margin-bottom:12px">
           ⚠ <b>${esc(state.stockCountUnknownBarcode)}</b> barkodu sistemde kayıtlı değil.
         </div>
-        <p style="font-size:13px;color:var(--muted);margin:0 0 10px">Sayım sırasında ilk kez karşılaşılan bir barkodsa, bilgilerini girip sayıma dahil edebilirsiniz — depo kaydı, sayım onaylandığında otomatik oluşturulur.</p>
+        <p style="font-size:13px;color:var(--muted);margin:0 0 10px">Barkod doğru (13 hane) ama depoda yok. Gerçekten yeni bir ürünse bilgilerini girin — <b>depo kaydı hemen açılır</b> ve bu okutma sayıma eklenir.</p>
+        ${(()=>{ const dc = decodeBarcode(state.stockCountUnknownBarcode); return dc && (dc.colorName||dc.sizeLabel) ? `<div class="bulk-result ok" style="display:block;font-size:13px;margin-bottom:8px">Barkod şemasına göre bu ürün: <b>${esc(detailRefLabel(dc.refNo, dc.colorName, dc.sizeLabel))}</b> — alanlar buna göre dolduruldu, farklıysa kontrol edin.</div>` : ''; })()}
         <div class="row2">
-          <div class="field"><label>Referans No</label><input id="sc-new-ref" type="text" onkeydown="if(event.key==='Enter'){event.preventDefault();confirmStockCountUnknown();}" /></div>
-          <div class="field"><label>Renk</label><input id="sc-new-color" type="text" style="text-transform:uppercase" oninput="this.value=this.value.toUpperCase()" onkeydown="if(event.key==='Enter'){event.preventDefault();confirmStockCountUnknown();}" /></div>
+          <div class="field"><label>Referans No *</label><input id="sc-new-ref" type="text" value="${esc((decodeBarcode(state.stockCountUnknownBarcode)||{}).refNo||'')}" onkeydown="if(event.key==='Enter'){event.preventDefault();confirmStockCountUnknown();}" /></div>
+          <div class="field"><label>Renk *</label><input id="sc-new-color" type="text" value="${esc((decodeBarcode(state.stockCountUnknownBarcode)||{}).colorName||'')}" style="text-transform:uppercase" oninput="this.value=this.value.toUpperCase()" onkeydown="if(event.key==='Enter'){event.preventDefault();confirmStockCountUnknown();}" /></div>
         </div>
-        <div class="field"><label>Beden</label><input id="sc-new-size" type="text" placeholder="Örn. 1, Size 1, 19-20" onkeydown="if(event.key==='Enter'){event.preventDefault();confirmStockCountUnknown();}" /></div>
+        <div class="field"><label>Beden *</label><input id="sc-new-size" type="text" value="${esc((decodeBarcode(state.stockCountUnknownBarcode)||{}).sizeLabel||'')}" placeholder="Örn. 1, Size 1, 19-20" onkeydown="if(event.key==='Enter'){event.preventDefault();confirmStockCountUnknown();}" /></div>
+        ${(()=>{ const pr = (decodeBarcode(state.stockCountUnknownBarcode)||{}).product; return genderSeasonSelects('sc-new', pr&&pr.gender||'', pr&&pr.season||''); })()}
         <div class="modal-actions" style="margin-bottom:14px">
           <button class="btn ghost" onclick="cancelStockCountUnknown()">Vazgeç (Muhtemelen Hatalı Okuma)</button>
-          <button class="btn primary" onclick="confirmStockCountUnknown()">+ Tanımla ve Sayıma Ekle</button>
+          <button class="btn primary" ${state.stockCountDefining?'disabled':''} onclick="confirmStockCountUnknown()">${state.stockCountDefining?'⏳ Kaydediliyor…':'+ Depoya Kaydet ve Sayıma Ekle'}</button>
         </div>
       ` : `
         <div class="field">
