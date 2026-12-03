@@ -5579,7 +5579,7 @@ function renderStockCountFinalizePreviewView(){
       <div class="extra-info-box" style="margin-bottom:12px">
         <div class="extra-info-row"><span class="extra-info-label">Sayılan Kalem</span><span class="extra-info-value">${x.rows.length}</span></div>
         <div class="extra-info-row"><span class="extra-info-label">Sayılan ürünlerde sistem / sayılan çift</span><span class="extra-info-value">${x.sysCounted} / ${x.counted} <span style="color:${x.counted-x.sysCounted<0?'var(--danger)':'var(--good)'}">(${x.counted-x.sysCounted>0?'+':''}${x.counted-x.sysCounted})</span></span></div>
-        <div class="extra-info-row"><span class="extra-info-label">Farklı Bulunan</span><span class="extra-info-value" style="color:${p.totals.itemsWithDifference>0?'var(--danger)':'var(--good)'}">${p.totals.itemsWithDifference}</span></div>
+        <div class="extra-info-row"><span class="extra-info-label">Farklı Bulunan</span><span class="extra-info-value" style="color:${x.rows.some(r=>r.difference!==0)?'var(--danger)':'var(--good)'}">${x.rows.filter(r=>r.difference!==0).length}</span></div>
         <div class="extra-info-row"><span class="extra-info-label">Hiç sayılmayan (stoğu olan) kalem</span><span class="extra-info-value" style="color:${x.uncounted.length?'var(--danger)':'var(--good)'}">${x.uncounted.length} kalem / ${x.uncSum} çift</span></div>
         <div class="extra-info-row"><span class="extra-info-label">Dönemde Depoya Giren / Çıkan</span><span class="extra-info-value">${p.totals.totalIn} / ${p.totals.totalOut}</span></div>
       </div>
