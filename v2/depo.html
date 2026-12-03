@@ -1043,6 +1043,7 @@ async function init(){
     });
     state.pendingPackingOrders = pendingPackingOrders;
     state.activeStockCount = activeStockCount;
+    if(activeStockCount){ if(!state.stockCountLocalEntries) state.stockCountLocalEntries = {}; scLoadLocal(); if(stockCountLocalTotal()>0) setTimeout(()=>showToast(stockCountLocalTotal()+' adet gönderilmemiş sayım bu cihazda bulundu — Sayıma Git ile gönderin'), 1500); }
   }catch(e){
     showToast('Sunucuya bağlanılamadı — internet bağlantınızı kontrol edin');
   }
@@ -1187,16 +1188,62 @@ function dismissBigScanAlert(){
 }
 
 // ---------- Depo Sayımı (physical inventory count) ----------
+// ---- Gönderilmemiş sayımların korunması ----
+// Okutulanlar "Listeyi Gönder"e kadar cihazda durur. Eskiden pencere her açılışta sıfırlanıyor, sayfa yenilenince
+// kayboluyordu. Artık her okutma anında bu cihazın hafızasına (localStorage) yazılır; pencere kapanıp açılınca,
+// sayfa yenilenince veya oturum yeniden açılınca geri gelir. Ayrıca belirli aralıklarla otomatik gönderilir.
+const SC_AUTO_SEND_QTY = 20;            // bu kadar çift birikince otomatik gönder
+const SC_AUTO_SEND_MS = 2*60*1000;      // ya da son okutmadan bu kadar süre geçince
+let scAutoSendTimer = null;
+function scLocalKey(){ return 'fs_sc_local_' + ((state.activeStockCount&&state.activeStockCount.id)||'none') + '_' + ((session&&session.username)||''); }
+function scSaveLocal(){
+  try{ const items = state.stockCountLocalEntries||{}; if(Object.keys(items).length) localStorage.setItem(scLocalKey(), JSON.stringify(items)); else localStorage.removeItem(scLocalKey()); }catch(e){}
+}
+function scLoadLocal(){
+  try{ const raw = localStorage.getItem(scLocalKey()); if(!raw) return; const saved = JSON.parse(raw)||{};
+    // bellekteki ile birleştir (aynı barkodda büyük olanı al — çift saymayı önler)
+    Object.values(saved).forEach(it=>{ const cur = state.stockCountLocalEntries[it.barcode]; if(!cur || (Number(it.countedQty)||0) > (Number(cur.countedQty)||0)) state.stockCountLocalEntries[it.barcode] = it; });
+  }catch(e){}
+}
+function scAfterLocalChange(){
+  scSaveLocal();
+  if(scAutoSendTimer) clearTimeout(scAutoSendTimer);
+  if(stockCountLocalTotal() >= SC_AUTO_SEND_QTY){ submitStockCountLocalEntries(true); return; }
+  if(stockCountLocalTotal() > 0) scAutoSendTimer = setTimeout(()=>submitStockCountLocalEntries(true), SC_AUTO_SEND_MS);
+}
+window.addEventListener('beforeunload', function(e){
+  if(state && state.activeStockCount && stockCountLocalTotal()>0){ scSaveLocal(); e.preventDefault(); e.returnValue = ''; return ''; }
+});
+document.addEventListener('visibilitychange', function(){ if(document.visibilityState==='hidden' && state && state.activeStockCount) scSaveLocal(); });
 function openStockCountModal(){
   state.stockCountView = 'main';
-  state.stockCountLocalEntries = {};
+  if(!state.stockCountLocalEntries) state.stockCountLocalEntries = {};
+  scLoadLocal();
   state.stockCountUnknownBarcode = null;
   state.modalMode = 'stockCount';
   render();
   if(!state.activeStockCount && session.role!=='depocu') loadStockCountHistory();
+  if(state.activeStockCount) refreshStockCountEntries();
   setTimeout(()=>{ const el=document.getElementById('sc-scan-input'); if(el) el.focus(); }, 60);
 }
-function closeStockCountModal(){ state.modalMode = null; render(); }
+async function closeStockCountModal(){
+  const pend = stockCountLocalTotal();
+  if(pend>0 && state.activeStockCount){
+    if(confirm(pend + ' adet okutma henüz gönderilmedi.\n\nKapatmadan önce şimdi gönderilsin mi?\n(Tamam = Gönder ve kapat, İptal = Göndermeden kapat — okutmalar bu cihazda saklanır, kaybolmaz)')){
+      await submitStockCountLocalEntries();
+      if(stockCountLocalTotal()>0) return; // gönderilemedi — pencere açık kalsın
+    } else { scSaveLocal(); }
+  }
+  state.modalMode = null; render();
+}
+// Yönetici için: sunucudaki sayım kayıtlarını tazele (depocu bazında özet anlık görünsün)
+async function refreshStockCountEntries(){
+  try{
+    const ap = '&authUser=' + encodeURIComponent(session.username) + '&authHash=' + encodeURIComponent(session.passwordHash);
+    const d = await fetch(API_URL + '?action=getActiveStockCount' + ap).then(r=>r.json());
+    if(d && d.ok){ state.activeStockCount = d.count || null; state.stockCountSubmittedEntries = d.entries || []; state.stockCountEntriesFetchedAt = new Date().toISOString(); if(state.modalMode==='stockCount') render(); }
+  }catch(e){}
+}
 async function loadStockCountHistory(){
   try{
     const authParams = '&authUser=' + encodeURIComponent(session.username) + '&authHash=' + encodeURIComponent(session.passwordHash);
@@ -1266,6 +1313,7 @@ function processStockCountScan(barcode){
   }
   state.stockCountLocalEntries[barcode].countedQty += 1;
   render();
+  scAfterLocalChange();
 }
 function stockCountLocalTotal(){ return Object.values(state.stockCountLocalEntries||{}).reduce((s,e)=>s+(Number(e.countedQty)||0),0); }
 // Kamera ile sayım: her okutma 1 adet ekler. Kamera açıkken ekranı yeniden çizmeyiz (görüntü kesilmesin);
@@ -1295,6 +1343,7 @@ function processStockCountCameraScan(code){
   if(fb){ fb.style.color = 'var(--good)'; fb.textContent = '✓ ' + item.refNo + ' · ' + item.colorName + ' · ' + item.sizeLabel + '  →  ' + state.stockCountLocalEntries[barcode].countedQty + ' adet'; }
   const tot = document.getElementById('camera-count-total');
   if(tot) tot.textContent = stockCountLocalTotal() + ' adet sayıldı (gönderilmedi)';
+  scSaveLocal();
 }
 function openStockCountCamera(){
   if(!state.activeStockCount){ showToast('Aktif bir sayım yok'); return; }
@@ -1322,6 +1371,7 @@ function confirmStockCountUnknown(){
   }
   state.stockCountLocalEntries[barcode].countedQty += 1;
   render();
+  scAfterLocalChange();
   setTimeout(()=>{ const el=document.getElementById('sc-scan-input'); if(el) el.focus(); }, 60);
 }
 function handleStockCountScanKey(e){
@@ -1334,11 +1384,18 @@ function adjustStockCountLocalQty(barcode, delta){
   it.countedQty = Math.max(0, it.countedQty+delta);
   if(it.countedQty===0) delete state.stockCountLocalEntries[barcode];
   render();
+  scSaveLocal();
 }
-async function submitStockCountLocalEntries(){
-  const items = Object.values(state.stockCountLocalEntries);
-  if(items.length===0){ showToast('Gönderilecek bir sayım yok'); return; }
-  state.stockCountRunning = true; render();
+async function submitStockCountLocalEntries(auto){
+  if(state.stockCountSubmitting) return;               // aynı anda iki gönderim olmasın
+  if(scAutoSendTimer){ clearTimeout(scAutoSendTimer); scAutoSendTimer = null; }
+  if(!state.activeStockCount) return;
+  // Gönderilecek anlık görüntü (gönderim sürerken okutulanlar ayrı kalır, silinmez)
+  const items = Object.values(state.stockCountLocalEntries).filter(i=>(Number(i.countedQty)||0)>0).map(i=>({...i}));
+  if(items.length===0){ if(!auto) showToast('Gönderilecek bir sayım yok'); return; }
+  state.stockCountSubmitting = true;
+  scSaveLocal();
+  if(!auto){ state.stockCountRunning = true; render(); }
   try{
     const res = await fetchWithTimeout(API_URL, {
       method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'},
@@ -1346,16 +1403,22 @@ async function submitStockCountLocalEntries(){
     }, 30000);
     const data = await res.json();
     if(data && data.ok){
-      state.stockCountLocalEntries = {};
+      // Sadece gönderilen miktarları düş; gönderim sırasında yeni okutulanlar kalır
+      items.forEach(it=>{ const cur = state.stockCountLocalEntries[it.barcode]; if(!cur) return; cur.countedQty = (Number(cur.countedQty)||0) - (Number(it.countedQty)||0); if(cur.countedQty<=0) delete state.stockCountLocalEntries[it.barcode]; });
+      scSaveLocal();
+      const qty = items.reduce((s,i)=>s+(Number(i.countedQty)||0),0);
       state.activeStockCount = await fetchActiveStockCount();
-      showToast(`${items.length} kalem sayım listesine eklendi`);
+      state.stockCountLastSentAt = new Date().toISOString();
+      showToast(`${auto?'Otomatik gönderildi: ':''}${items.length} kalem / ${qty} adet sayım listesine eklendi`);
     } else {
-      showToast('Gönderilemedi — tekrar deneyin');
+      showToast('Gönderilemedi — okutmalar bu cihazda saklandı, tekrar deneyin');
     }
-  }catch(e){ showToast('Sunucuya bağlanılamadı'+(typeof e!=='undefined'&&e&&e.message?' ('+e.message+')':'')); }
+  }catch(e){ showToast('Sunucuya bağlanılamadı — okutmalar bu cihazda saklandı'+(typeof e!=='undefined'&&e&&e.message?' ('+e.message+')':'')); }
+  state.stockCountSubmitting = false;
   state.stockCountRunning = false;
-  render();
-  setTimeout(()=>{ const el=document.getElementById('sc-scan-input'); if(el) el.focus(); }, 60);
+  if(stockCountLocalTotal()>0 && !scAutoSendTimer) scAutoSendTimer = setTimeout(()=>submitStockCountLocalEntries(true), SC_AUTO_SEND_MS);
+  if(state.modalMode==='stockCount' || !auto) render();
+  if(state.modalMode==='stockCount') setTimeout(()=>{ const el=document.getElementById('sc-scan-input'); if(el && document.activeElement!==el) el.focus(); }, 60);
 }
 async function cancelActiveStockCount(){
   if(!confirm('Aktif sayımı iptal etmek istediğinize emin misiniz? Şimdiye kadar gönderilen sayım kayıtları arşivde kalır ama hiçbir stok güncellemesi yapılmayacak.')) return;
@@ -5046,7 +5109,7 @@ function renderStockCountMainView(){
 
       ${localItems.length>0 ? `
         <div style="margin:14px 0">
-          <div style="font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin-bottom:6px;font-weight:700">Bu oturumda sayıp henüz göndermediğiniz</div>
+          <div style="font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--danger);margin-bottom:6px;font-weight:700">Henüz gönderilmedi: ${stockCountLocalTotal()} adet · ${SC_AUTO_SEND_QTY} adette veya 2 dk içinde otomatik gönderilir (bu cihazda saklanıyor)</div>
           <div style="max-height:220px;overflow-y:auto">
             ${localItems.map(it=>`
               <div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:12.5px">
@@ -5065,6 +5128,7 @@ function renderStockCountMainView(){
         <div class="extra-info-row"><span class="extra-info-label">Gönderilen Toplam Kalem</span><span class="extra-info-value">${state.stockCountSubmittedEntries.length} barkod (${submittedTotal} adet)</span></div>
         <div class="extra-info-row"><span class="extra-info-label">Sizin Gönderdikleriniz</span><span class="extra-info-value">${submittedByMeCount} barkod</span></div>
       </div>
+      ${!isDepocu ? renderStockCountByCounter() : ''}
 
       ${!isDepocu ? `
         <div class="modal-actions" style="margin-top:18px">
@@ -5073,6 +5137,38 @@ function renderStockCountMainView(){
         </div>
       ` : ''}
     </div>
+  </div>`;
+}
+// Yönetici: hangi depocu ne kadar saydı (sunucuya gönderilmiş kayıtlara göre)
+function renderStockCountByCounter(){
+  const E = state.stockCountSubmittedEntries || [];
+  const who = {}, batches = {};
+  E.forEach(e=>{
+    const w = e.countedBy || '?';
+    if(!who[w]) who[w] = {qty:0, rows:0, bcs:new Set(), refs:new Set(), first:null, last:null, sends:new Set()};
+    const o = who[w]; const q = Number(e.countedQty)||0;
+    o.qty += q; o.rows++; o.bcs.add(e.barcode); if(e.refNo) o.refs.add(e.refNo); o.sends.add(e.countedAt);
+    if(e.countedAt){ if(!o.first || e.countedAt<o.first) o.first = e.countedAt; if(!o.last || e.countedAt>o.last) o.last = e.countedAt; }
+    const bk = w+'|'+e.countedAt; if(!batches[bk]) batches[bk] = {who:w, at:e.countedAt, qty:0, rows:0, refs:new Set()};
+    batches[bk].qty += q; batches[bk].rows++; if(e.refNo) batches[bk].refs.add(e.refNo);
+  });
+  const ws = Object.entries(who).sort((a,b)=>b[1].qty-a[1].qty);
+  const bl = Object.values(batches).sort((a,b)=>String(b.at).localeCompare(String(a.at)));
+  const noRef = E.filter(e=>!e.refNo).length;
+  return `<div style="margin-top:6px">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+      <div style="font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);font-weight:700">Depocu bazında (sunucuya gönderilmiş)</div>
+      <button class="btn ghost small" onclick="refreshStockCountEntries()">↻ Yenile${state.stockCountEntriesFetchedAt?' · '+new Date(state.stockCountEntriesFetchedAt).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit'}):''}</button>
+    </div>
+    <table style="width:100%;border-collapse:collapse;font-size:13px">
+      <thead><tr style="color:var(--muted);font-size:11px;text-align:left"><th style="padding:4px 6px">Depocu</th><th style="padding:4px 6px;text-align:right">Çift</th><th style="padding:4px 6px;text-align:right">Barkod</th><th style="padding:4px 6px;text-align:right">Model</th><th style="padding:4px 6px;text-align:right">Gönderim</th><th style="padding:4px 6px">Son gönderim</th></tr></thead>
+      <tbody>${ws.length===0?`<tr><td colspan="6" style="padding:8px 6px;color:var(--muted)">Henüz gönderim yok</td></tr>`:ws.map(([w,o])=>`<tr style="border-top:1px solid var(--line)"><td style="padding:5px 6px;font-weight:600">${esc(w)}</td><td style="padding:5px 6px;text-align:right;font-weight:800">${o.qty}</td><td style="padding:5px 6px;text-align:right">${o.bcs.size}</td><td style="padding:5px 6px;text-align:right">${o.refs.size}</td><td style="padding:5px 6px;text-align:right">${o.sends.size}</td><td style="padding:5px 6px">${o.last?fmtDateTimeOrder(o.last):'—'}</td></tr>`).join('')}</tbody>
+    </table>
+    ${noRef?`<div class="field-msg" style="color:var(--danger);margin-top:6px">⚠ ${noRef} kayıtta model/renk bilgisi boş (tanımsız ya da hatalı okunmuş barkod) — sayımı bitirmeden kontrol edin.</div>`:''}
+    <details style="margin-top:8px"><summary style="cursor:pointer;font-size:12.5px;color:var(--muted)">Gönderim geçmişi (${bl.length})</summary>
+      <div style="max-height:200px;overflow-y:auto;margin-top:6px;font-size:12px">${bl.map(b=>`<div style="display:flex;gap:8px;padding:4px 0;border-bottom:1px solid var(--line)"><span style="width:110px;color:var(--muted)">${b.at?fmtDateTimeOrder(b.at):''}</span><span style="width:120px">${esc(b.who)}</span><span style="width:70px;text-align:right;font-weight:700">${b.qty} çift</span><span style="flex:1;color:var(--muted)">${esc([...b.refs].join(', '))}</span></div>`).join('')}</div>
+    </details>
+    <div class="field-msg" style="margin-top:6px">Not: Depocunun ekranında okutup henüz göndermedikleri burada görünmez; artık her 20 çiftte veya 2 dakikada bir otomatik gönderiliyor.</div>
   </div>`;
 }
 function renderStockCountFinalizePreviewView(){
