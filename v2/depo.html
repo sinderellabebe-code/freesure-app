@@ -1192,8 +1192,7 @@ function dismissBigScanAlert(){
 // Okutulanlar "Listeyi Gönder"e kadar cihazda durur. Eskiden pencere her açılışta sıfırlanıyor, sayfa yenilenince
 // kayboluyordu. Artık her okutma anında bu cihazın hafızasına (localStorage) yazılır; pencere kapanıp açılınca,
 // sayfa yenilenince veya oturum yeniden açılınca geri gelir. Ayrıca belirli aralıklarla otomatik gönderilir.
-const SC_AUTO_SEND_QTY = 20;            // bu kadar çift birikince otomatik gönder
-const SC_AUTO_SEND_MS = 2*60*1000;      // ya da son okutmadan bu kadar süre geçince
+const SC_AUTO_SEND_MS = 60*1000;        // son okutma/adet değişikliğinden 1 dk sonra otomatik gönder (depocu +/− ile adet girerken kesmesin)
 let scAutoSendTimer = null;
 function scLocalKey(){ return 'fs_sc_local_' + ((state.activeStockCount&&state.activeStockCount.id)||'none') + '_' + ((session&&session.username)||''); }
 function scSaveLocal(){
@@ -1208,7 +1207,7 @@ function scLoadLocal(){
 function scAfterLocalChange(){
   scSaveLocal();
   if(scAutoSendTimer) clearTimeout(scAutoSendTimer);
-  if(stockCountLocalTotal() >= SC_AUTO_SEND_QTY){ submitStockCountLocalEntries(true); return; }
+  scAutoSendTimer = null;
   if(stockCountLocalTotal() > 0) scAutoSendTimer = setTimeout(()=>submitStockCountLocalEntries(true), SC_AUTO_SEND_MS);
 }
 window.addEventListener('beforeunload', function(e){
@@ -1293,11 +1292,23 @@ function renderStockCountModeBar(){
     <button class="btn small" style="background:#fff;color:#7C2D12;border:none;font-weight:700;white-space:nowrap" onclick="openStockCountModal()">Sayıma Git →</button>
   </div>`;
 }
+// FreeSure barkodları EAN-13 (13 hane + kontrol hanesi). Elle yazımda hane atlama/yanlış rakam burada yakalanır.
+function isValidEan13(b){
+  if(!/^\d{13}$/.test(b)) return false;
+  let s = 0; for(let i=0;i<12;i++) s += Number(b[i]) * (i%2===0 ? 1 : 3);
+  return ((10 - s%10) % 10) === Number(b[12]);
+}
 function processStockCountScan(barcode){
   barcode = (barcode||'').trim();
   if(!barcode || !state.activeStockCount) return;
   const el = document.getElementById('sc-scan-input'); if(el) el.value='';
   const item = state.warehouseItems.find(w=>w.barcode===barcode);
+  if(!item && !isValidEan13(barcode)){
+    playAlertSound();
+    if(navigator.vibrate) navigator.vibrate([120,60,120,60,120]);
+    showBigScanAlert('Barkod hatalı', barcode + ' — ' + barcode.length + ' hane. Elle yazılırken bir rakam eksik/yanlış girilmiş ya da okuyucu hatalı okumuş. Sayılmadı; tekrar okutun.', 'sc-scan-input');
+    return;
+  }
   if(!item){
     playAlertSound();
     if(navigator.vibrate) navigator.vibrate([120,60,120,60,120]);
@@ -1322,6 +1333,7 @@ function processStockCountCameraScan(code){
   const barcode = (code||'').trim();
   if(!barcode || !state.activeStockCount) return;
   const item = state.warehouseItems.find(w=>w.barcode===barcode);
+  if(!item && !isValidEan13(barcode)){ const fb = document.getElementById('camera-scan-feedback'); if(fb){ fb.style.color='var(--danger)'; fb.textContent='Hatalı okuma (' + barcode + ') — sayılmadı'; } return; }
   if(!item){
     playAlertSound();
     if(navigator.vibrate) navigator.vibrate([120,60,120,60,120]);
@@ -1384,7 +1396,18 @@ function adjustStockCountLocalQty(barcode, delta){
   it.countedQty = Math.max(0, it.countedQty+delta);
   if(it.countedQty===0) delete state.stockCountLocalEntries[barcode];
   render();
-  scSaveLocal();
+  scAfterLocalChange();
+}
+// Adedi doğrudan yazarak girme (+ düğmesine defalarca basmak yerine)
+function setStockCountLocalQty(barcode, val){
+  const it = state.stockCountLocalEntries[barcode];
+  if(!it) return;
+  const n = Math.max(0, Math.floor(Number(String(val).replace(',','.'))||0));
+  if(n>500 && !confirm(n + ' adet girdiniz. Doğru mu?')){ render(); return; }
+  it.countedQty = n;
+  if(n===0) delete state.stockCountLocalEntries[barcode];
+  render();
+  scAfterLocalChange();
 }
 async function submitStockCountLocalEntries(auto){
   if(state.stockCountSubmitting) return;               // aynı anda iki gönderim olmasın
@@ -5109,13 +5132,13 @@ function renderStockCountMainView(){
 
       ${localItems.length>0 ? `
         <div style="margin:14px 0">
-          <div style="font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--danger);margin-bottom:6px;font-weight:700">Henüz gönderilmedi: ${stockCountLocalTotal()} adet · ${SC_AUTO_SEND_QTY} adette veya 2 dk içinde otomatik gönderilir (bu cihazda saklanıyor)</div>
+          <div style="font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--danger);margin-bottom:6px;font-weight:700">Henüz gönderilmedi: ${stockCountLocalTotal()} adet · son işlemden 1 dk sonra otomatik gönderilir (bu cihazda saklanıyor)</div>
           <div style="max-height:220px;overflow-y:auto">
             ${localItems.map(it=>`
               <div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:12.5px">
                 <span style="flex:1">${esc(it.refNo)} · ${esc(it.colorName)} · ${esc(it.sizeLabel)}</span>
                 <button class="btn ghost small" ${running?'disabled':''} onclick="adjustStockCountLocalQty('${attrEsc(it.barcode)}',-1)">−</button>
-                <span style="min-width:26px;text-align:center;font-weight:700">${it.countedQty}</span>
+                <input type="number" min="0" inputmode="numeric" value="${it.countedQty}" title="Toplam adedi yazıp Enter'a basın" style="width:64px;text-align:center;font-weight:700;padding:4px" ${running?'disabled':''} onchange="setStockCountLocalQty('${attrEsc(it.barcode)}', this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" />
                 <button class="btn ghost small" ${running?'disabled':''} onclick="adjustStockCountLocalQty('${attrEsc(it.barcode)}',1)">+</button>
               </div>
             `).join('')}
@@ -5168,7 +5191,7 @@ function renderStockCountByCounter(){
     <details style="margin-top:8px"><summary style="cursor:pointer;font-size:12.5px;color:var(--muted)">Gönderim geçmişi (${bl.length})</summary>
       <div style="max-height:200px;overflow-y:auto;margin-top:6px;font-size:12px">${bl.map(b=>`<div style="display:flex;gap:8px;padding:4px 0;border-bottom:1px solid var(--line)"><span style="width:110px;color:var(--muted)">${b.at?fmtDateTimeOrder(b.at):''}</span><span style="width:120px">${esc(b.who)}</span><span style="width:70px;text-align:right;font-weight:700">${b.qty} çift</span><span style="flex:1;color:var(--muted)">${esc([...b.refs].join(', '))}</span></div>`).join('')}</div>
     </details>
-    <div class="field-msg" style="margin-top:6px">Not: Depocunun ekranında okutup henüz göndermedikleri burada görünmez; artık her 20 çiftte veya 2 dakikada bir otomatik gönderiliyor.</div>
+    <div class="field-msg" style="margin-top:6px">Not: Depocunun ekranında okutup henüz göndermedikleri burada görünmez; depocu işlem yapmayı bıraktıktan 1 dakika sonra otomatik gönderiliyor.</div>
   </div>`;
 }
 function renderStockCountFinalizePreviewView(){
