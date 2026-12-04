@@ -842,7 +842,7 @@ function channelButtonsHTML(c){
   const wa2Href = wa2 ? ('whatsapp://send?phone=' + wa2) : null;
   return `<div class="chan-buttons" onclick="event.stopPropagation()">
     <a class="chan-btn wa${waHref?'':' disabled'}" href="${waHref||'#'}" onclick="chanClick('${c.id}','whatsapp',${waHref?1:0})" title="WhatsApp — uygulamayı doğrudan açar (kurulu olmalı)">●</a>
-    <a class="chan-btn tg${tgHref?'':' disabled'}" href="${attrEsc(tgHref||'#')}" onclick="chanClick('${c.id}','telegram',${tgHref?1:0})" title="${tgUsername ? 'Telegram (kullanıcı adı) — uygulamayı doğrudan açar' : (wa ? 'Telegram — telefon no ile, sadece uygulama kuruluysa açılır' : 'Telegram')}">✈</a>
+    <a class="chan-btn tg${tgHref?'':' disabled'}" href="${attrEsc(tgHref||'#')}" onclick="chanClick('${c.id}','telegram',${tgUsername?1:0})" title="${tgUsername ? 'Telegram (kullanıcı adı) — uygulamayı doğrudan açar' : (wa ? 'Telegram — telefon no ile, sadece uygulama kuruluysa açılır' : 'Telegram')}">✈</a>
     <a class="chan-btn ig${igHref?'':' disabled'}" href="${attrEsc(igHref||'#')}" target="_blank" rel="noopener" onclick="chanClick('${c.id}','other',${igHref?1:0})" title="Instagram">📷</a>
     <a class="chan-btn em${em?'':' disabled'}" href="${em?('mailto:'+attrEsc(em)):'#'}" onclick="chanClick('${c.id}','email',${em?1:0})" title="E-posta">✉</a>
     ${wa2Href ? `<a class="chan-btn wa" href="${wa2Href}" onclick="chanClick('${c.id}','whatsapp',1)" title="2. Telefon (WhatsApp) — uygulamayı doğrudan açar" style="position:relative">●<span style="position:absolute;bottom:-3px;right:-3px;background:var(--accent);color:#fff;border-radius:50%;width:12px;height:12px;font-size:8px;line-height:12px;text-align:center">2</span></a>` : ''}
@@ -2026,6 +2026,7 @@ function chatNoteCheck(force){
   d.innerHTML = `<div style="font-weight:700;margin-bottom:2px">📝 Görüşme notu al</div>
     <div style="font-size:12.5px;color:#666;margin-bottom:8px">${esc(displayName(c))}${c.country?' - '+esc(c.country):''} · ${esc(CHANNEL_LABEL[p.channel]||p.channel)} · ${hm}</div>
     <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px">${chips.map(t=>`<button type="button" class="btn ghost small" style="font-size:11.5px;padding:3px 8px" onclick="chatNoteChip(this)">${esc(t)}</button>`).join('')}</div>
+    <div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;font-size:12.5px">Kanal: <select id="chat-note-ch">${['whatsapp','telegram','email','other'].map(k=>`<option value="${k}" ${p.channel===k?'selected':''}>${esc(CHANNEL_LABEL[k]||k)}</option>`).join('')}</select></div>
     <textarea id="chat-note-text" style="width:100%;min-height:70px;box-sizing:border-box" placeholder="Ne konuştunuz? (katalog/fiyat istedi, sipariş, sonraki adım…)"></textarea>
     <label style="display:flex;gap:6px;align-items:center;font-size:12.5px;margin:8px 0"><input type="checkbox" id="chat-note-kat"> Katalog / fiyat listesi istedi → 5 gün takip</label>
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn small primary" onclick="chatNoteSave()">Kaydet</button><button class="btn small ghost" onclick="chatNoteSave(true)">Notsuz kaydet</button><button class="btn small ghost" onclick="chatNoteOpen()">Müşteriyi aç</button><button class="btn small ghost" style="margin-left:auto" onclick="clearPendingChat()">Görüşme olmadı</button></div>`;
@@ -2040,7 +2041,7 @@ async function chatNoteSave(noNote){
   const kat = !noNote && document.getElementById('chat-note-kat').checked;
   clearPendingChat();
   const d = new Date(p.at);
-  const contact = {id:uid(), customerId:c.id, date:localISO(d), time:String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'), channel:p.channel, note: note || '(not alınmadı)', createdBy: session.displayName};
+  const contact = {id:uid(), customerId:c.id, date:localISO(d), time:String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'), channel:((document.getElementById('chat-note-ch')||{}).value||p.channel), note: note || '(not alınmadı)', createdBy: session.displayName};
   state.contacts = [...state.contacts, contact];
   if(kat){ const f=Object.assign({}, (followInfo(c)||{}).f||{}); f.katalog=true; f.fiyat=true; f.closed=false; if(!f.requestedAt) f.requestedAt=localISO(); f.dueAt=addDaysISO(localISO(), FOLLOW_DAYS); c.follow=f; state.customers=state.customers.map(x=>x.id===c.id?c:x); }
   render();
