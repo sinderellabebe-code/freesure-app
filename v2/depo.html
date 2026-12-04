@@ -1521,6 +1521,21 @@ function scCountKnown(barcode, item){
   scAfterLocalChange();
   scFocusBox();
 }
+// Sayım ekranındaki büyük sayaçlar: bekleyen / sizin gönderdiğiniz / sayımdaki toplam
+function renderScStats(localLines, mine, totalLines, totalQty, isDepocu){
+  const pending = stockCountLocalTotal();
+  const mineQty = mine.reduce((s,e)=>s+(Number(e.countedQty)||0),0);
+  const tile = (bg, bd, fg, label, num, sub) => `<div style="flex:1;min-width:150px;background:${bg};border:2px solid ${bd};border-radius:8px;padding:10px 12px">
+      <div style="font-size:11.5px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:${fg}">${label}</div>
+      <div style="font-size:38px;font-weight:900;line-height:1.05;color:${fg};font-variant-numeric:tabular-nums">${num}<span style="font-size:15px;font-weight:700;margin-left:5px">adet</span></div>
+      <div style="font-size:12px;color:var(--muted);margin-top:2px">${sub}</div></div>`;
+  return `<div style="display:flex;gap:10px;flex-wrap:wrap;margin:12px 0 4px">
+    ${tile(pending?'#FDECEA':'#F6F6F4', pending?'var(--danger)':'var(--line)', pending?'var(--danger)':'var(--muted)', 'Gönderilmeyi bekleyen', pending,
+           pending ? localLines + ' kalem · son işlemden 1 dk sonra kendiliğinden gönderilir' : 'Bekleyen yok')}
+    ${tile('#EAF5EE', 'var(--good)', 'var(--good)', 'Sizin gönderdiğiniz', mineQty, mine.length + ' barkod · cihaz ' + esc(scDeviceTag()))}
+    ${!isDepocu ? tile('#F4F1EA', 'var(--line)', 'var(--ink, #222)', 'Sayımda toplam', totalQty, totalLines + ' kayıt (tüm depocular)') : ''}
+  </div>`;
+}
 function renderScBox(){
   const L = state.scLast;
   if(!L || state.stockCountUnknownBarcode || !state.activeStockCount) return '';
@@ -5478,16 +5493,17 @@ function renderStockCountMainView(){
         </div>
       `}
       ${renderScBox()}
+      ${renderScStats(localItems.length, mineSubmitted, realSubmitted.length, submittedTotal, isDepocu)}
 
       ${localItems.length>0 ? `
-        <div style="margin:14px 0">
-          <div style="font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--danger);margin-bottom:6px;font-weight:700">Henüz gönderilmedi: ${stockCountLocalTotal()} adet · son işlemden 1 dk sonra otomatik gönderilir (bu cihazda saklanıyor) · Cihaz: ${esc(scDeviceTag())}</div>
+        <div style="margin:10px 0 14px">
+          <div style="font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--danger);margin-bottom:6px;font-weight:800">Gönderilmeyi bekleyenler (bu cihazda saklanıyor)</div>
           <div style="max-height:220px;overflow-y:auto">
             ${localItems.map(it=>`
-              <div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:12.5px">
-                <span style="flex:1">${esc(it.refNo)} · ${esc(it.colorName)} · ${esc(it.sizeLabel)}</span>
+              <div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--line);font-size:14.5px">
+                <span style="flex:1;font-weight:600">${esc(it.refNo)} · ${esc(it.colorName)} · ${esc(it.sizeLabel)}</span>
                 <button class="btn ghost small" ${running?'disabled':''} onclick="adjustStockCountLocalQty('${attrEsc(it.barcode)}',-1)">−</button>
-                <span style="min-width:64px;text-align:center;font-weight:800;font-size:14px;${it.countedQty<0?'color:var(--danger)':''}" title="${it.countedQty<0?'Gönderilmiş adetten düşülecek':''}">${it.countedQty>0?'+':''}${it.countedQty}</span>
+                <span style="min-width:64px;text-align:center;font-weight:800;font-size:20px;${it.countedQty<0?'color:var(--danger)':''}" title="${it.countedQty<0?'Gönderilmiş adetten düşülecek':''}">${it.countedQty>0?'+':''}${it.countedQty}</span>
                 <button class="btn ghost small" ${running?'disabled':''} onclick="adjustStockCountLocalQty('${attrEsc(it.barcode)}',1)">+</button>
               </div>
             `).join('')}
@@ -5496,10 +5512,6 @@ function renderStockCountMainView(){
         </div>
       ` : ''}
 
-      <div class="extra-info-box" style="margin-top:16px">
-        <div class="extra-info-row"><span class="extra-info-label">Gönderilen Toplam Kalem</span><span class="extra-info-value">${realSubmitted.length} kayıt (${submittedTotal} adet)</span></div>
-        <div class="extra-info-row"><span class="extra-info-label">Sizin Gönderdikleriniz</span><span class="extra-info-value">${submittedByMeCount}</span></div>
-      </div>
       ${!isDepocu ? renderStockCountByCounter() : ''}
 
       ${!isDepocu ? `
