@@ -806,9 +806,7 @@ function predictNextOrder(orders){
   for(let i=1;i<dates.length;i++) intervals.push(daysBetween(dates[i-1], dates[i]));
   const avg = intervals.reduce((a,b)=>a+b,0) / intervals.length;
   const last = dates[dates.length-1];
-  const nextD = new Date(String(last).slice(0,10)+'T00:00:00');
-  nextD.setDate(nextD.getDate() + Math.round(avg));
-  const nextISO = nextD.toISOString().slice(0,10);
+  const nextISO = addDaysISO(String(last).slice(0,10), Math.round(avg));
   const diff = daysBetween(todayISO(), nextISO);
   return {
     status: diff < -1 ? 'overdue' : (diff <= 3 ? 'due-soon' : 'ok'),
@@ -863,6 +861,11 @@ const state = {
   meta: { nextCustomerNo: 1 },
   logo: null,
   countryFilter: '',
+  orderFilter: '',
+  followFilter: '',
+  howMetFilter: '',
+  msgLang: '',
+  msgTpl: '',
   sortBy: 'name-asc',
   search: '',
   view: 'list',
@@ -1192,6 +1195,7 @@ async function saveCustomer(cust){
     cust.createdAt = nowISO();
     cust.createdBy = session.displayName;
   } else {
+    if(orig.follow && !cust.follow) cust.follow = orig.follow; // katalog/fiyat takibi düzenlemede silinmesin
     cust.customerNo = orig.customerNo;
     cust.createdAt = orig.createdAt;
     cust.createdBy = orig.createdBy;
@@ -1750,6 +1754,8 @@ function render(){
     state.revenueBoxOpen = true;
     const _b = renderRevenueBox();
     html += `<div class="analiz-page" style="max-width:760px;margin:0 auto;padding:0 16px 60px"><div style="display:flex;align-items:center;justify-content:space-between;margin:6px 0 14px"><h2 style="margin:0">📊 Aylık ve Yıllık Analiz</h2><a class="nav-link" href="musteri-merkezi.html">← Müşteri listesi</a></div>${_b || '<div class="empty"><h3>Henüz analiz edilecek sipariş yok</h3></div>'}</div>`;
+  } else if(state.view === 'diag'){
+    html += renderDiag();
   } else if(state.view === 'detail'){
     const customer = state.customers.find(c=>c.id===state.selectedId);
     html += customer ? renderDetail(customer) : '<div class="empty"><h3>Müşteri bulunamadı</h3></div>';
@@ -1768,6 +1774,7 @@ function render(){
   }
 
   root.innerHTML = html;
+  try{ updateFollowTitle(); }catch(e){}
 
   if(focusInfo){
     const el = document.getElementById(focusInfo.id);
@@ -1780,9 +1787,228 @@ function render(){
   }
 }
 
+// ================= SİPARİŞ DURUMU + KATALOG/FİYAT TAKİBİ + HIZLI MESAJ (Aralık 2026) =================
+function localISO(d){ d=d||new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+function addDaysISO(iso, n){ const a=String(iso).slice(0,10).split('-').map(Number); const d=new Date(a[0],a[1]-1,a[2]); d.setDate(d.getDate()+n); return localISO(d); }
+function followDiff(dueISO){ const a=localISO().split('-').map(Number), b=String(dueISO).slice(0,10).split('-').map(Number); return Math.round((new Date(b[0],b[1]-1,b[2]) - new Date(a[0],a[1]-1,a[2]))/86400000); }
+const FOLLOW_DAYS = 5;
+const ST_LABEL = {draft:'Taslak', approved:'Onaylandı', packed:'Hazırlanıyor', delivered:'Teslim Edildi', returned:'İade', cancelled:'İptal'};
+function orderStatusCounts(cid){
+  const r = {};
+  ordersFor(cid).forEach(o=>{ if(!isRichOrder(o)) return; let k=o.status; if(k==='processing'||k==='shipped') k='packed'; if(k==='pending') k='draft'; r[k]=(r[k]||0)+1; });
+  return r;
+}
+function orderChipsHTML(cid){
+  const r = orderStatusCounts(cid), cls = {draft:'neutral', approved:'warn', packed:'warn', delivered:'good', returned:'danger'};
+  const keys = ['draft','approved','packed','delivered','returned'].filter(k=>r[k]);
+  if(!keys.length) return '';
+  return '<div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:5px">' + keys.map(k=>`<span class="status-pill ${cls[k]}" title="Sipariş sayfasındaki sipariş durumu">${k==='packed'?'📦 ':(k==='approved'?'✔ ':'')}${ST_LABEL[k]}${r[k]>1?' ×'+r[k]:''}</span>`).join('') + '</div>';
+}
+function orderFilterMatch(cid, f){
+  const r = orderStatusCounts(cid), all = ordersFor(cid);
+  switch(f){
+    case 'active': return !!(r.draft||r.approved||r.packed);
+    case 'draft': return !!r.draft;
+    case 'approved': return !!r.approved;
+    case 'packed': return !!r.packed;
+    case 'delivered': return !!r.delivered;
+    case 'any': return all.length>0;
+    case 'none': return all.length===0;
+  }
+  return true;
+}
+function followKindLabel(f){ return (f.katalog&&f.fiyat) ? 'Katalog + Fiyat listesi' : (f.katalog ? 'Katalog' : 'Fiyat listesi'); }
+function followInfo(c){
+  const f = c && c.follow;
+  if(!f || f.closed || (!f.katalog && !f.fiyat)) return null;
+  const base = f.sentAt || f.requestedAt || localISO();
+  const due = f.dueAt || addDaysISO(base, FOLLOW_DAYS);
+  const diff = followDiff(due);
+  let st;
+  if(!f.sentAt) st = diff<=0 ? 'late-unsent' : 'unsent';
+  else st = diff<=0 ? 'due' : 'wait';
+  return {f, due, diff, st};
+}
+function followIsDue(c){ const i=followInfo(c); return !!i && (i.st==='due' || i.st==='late-unsent'); }
+function followFilterMatch(c, f){
+  const i = followInfo(c);
+  if(f==='flag') return !!i;
+  if(f==='due') return !!i && (i.st==='due'||i.st==='late-unsent');
+  if(f==='unsent') return !!i && !i.f.sentAt;
+  if(f==='sent') return !!i && !!i.f.sentAt;
+  return true;
+}
+function followChipHTML(c){
+  const i = followInfo(c); if(!i) return '';
+  const kind = followKindLabel(i.f);
+  if(i.st==='due') return `<span class="status-pill danger">⏰ ${esc(kind)}: tekrar sor${i.diff<0?' ('+Math.abs(i.diff)+' gün geçti)':' (bugün)'}</span>`;
+  if(i.st==='late-unsent') return `<span class="status-pill danger">⏰ ${esc(kind)} istedi — ${Math.abs(i.diff)>0?Math.abs(i.diff)+' gündür ':''}gönderilmedi</span>`;
+  if(i.st==='unsent') return `<span class="status-pill warn">📌 ${esc(kind)} istedi — henüz gönderilmedi</span>`;
+  return `<span class="status-pill good">📤 ${esc(kind)} gönderildi — ${i.diff} gün sonra sor</span>`;
+}
+function followMenuHTML(c){
+  const open = !!followInfo(c);
+  return `<div class="fsm" onclick="event.stopPropagation()"><button class="btn ghost small" style="padding:3px 9px;font-size:12px" onclick="fsMenu(this,event)">📌 Takip ▾</button><div class="fsm-list">
+    <button onclick="fsMenuClose();followMark('${c.id}','katalog')">📘 Katalog istedi</button>
+    <button onclick="fsMenuClose();followMark('${c.id}','fiyat')">💲 Fiyat listesi istedi</button>
+    <button onclick="fsMenuClose();followMark('${c.id}','both')">📘💲 Katalog + fiyat listesi istedi</button>
+    ${open ? `<button onclick="fsMenuClose();followSent('${c.id}')">📤 Gönderildi — ${FOLLOW_DAYS} gün sonra hatırlat</button>
+    <button onclick="fsMenuClose();followSnooze('${c.id}',3)">⏳ 3 gün ertele</button>
+    <button onclick="fsMenuClose();followClose('${c.id}')">✔ Takibi kapat (cevap alındı)</button>` : ''}
+  </div></div>`;
+}
+async function followPersist(c, logNote, logChannel){
+  state.customers = state.customers.map(x=>x.id===c.id?c:x);
+  render();
+  await saveKey('customer:'+c.id, c);
+  if(logNote){
+    const contact = {id:uid(), customerId:c.id, date:localISO(), time:nowHM(), channel:logChannel||'other', note:logNote, createdBy: session.displayName};
+    state.contacts = [...state.contacts, contact]; render();
+    await saveKey('contact:'+contact.id, contact);
+  }
+}
+async function followMark(cid, kind){
+  const c = state.customers.find(x=>x.id===cid); if(!c) return;
+  const old = followInfo(c); const f = Object.assign({}, old ? old.f : {});
+  if(kind==='katalog'||kind==='both') f.katalog = true;
+  if(kind==='fiyat'||kind==='both') f.fiyat = true;
+  f.closed = false;
+  if(!old){ f.requestedAt = localISO(); f.sentAt = null; f.dueAt = addDaysISO(f.requestedAt, FOLLOW_DAYS); }
+  c.follow = f;
+  await followPersist(c, 'Takip: '+followKindLabel(f)+' istedi (işaretlendi)', 'other');
+  showToast('İşaretlendi: '+followKindLabel(f));
+}
+async function followSent(cid, skipLog){
+  const c = state.customers.find(x=>x.id===cid); if(!c||!c.follow) return;
+  c.follow.sentAt = localISO(); c.follow.dueAt = addDaysISO(c.follow.sentAt, FOLLOW_DAYS); c.follow.closed = false;
+  await followPersist(c, skipLog ? null : 'Takip: '+followKindLabel(c.follow)+' gönderildi, '+FOLLOW_DAYS+' gün sonra tekrar sorulacak', 'other');
+  showToast(FOLLOW_DAYS+' gün sonra hatırlatılacak');
+}
+async function followSnooze(cid, days){
+  const c = state.customers.find(x=>x.id===cid); if(!c||!c.follow) return;
+  c.follow.dueAt = addDaysISO(localISO(), days);
+  await followPersist(c, null); showToast(days+' gün ertelendi');
+}
+async function followClose(cid){
+  const c = state.customers.find(x=>x.id===cid); if(!c||!c.follow) return;
+  c.follow.closed = true; c.follow.closedAt = localISO();
+  await followPersist(c, 'Takip kapatıldı: '+followKindLabel(c.follow), 'other');
+  showToast('Takip kapatıldı');
+}
+function followDueCustomers(){ return state.customers.filter(followIsDue).sort((a,b)=>followInfo(a).diff-followInfo(b).diff); }
+function followBannerHTML(){
+  const due = followDueCustomers(); if(!due.length) return '';
+  return `<div style="background:var(--warn-bg);border:1px solid #E5C77A;border-radius:10px;padding:12px 14px;margin-bottom:12px">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><b>⏰ ${due.length} müşteriye tekrar sorma zamanı geldi</b>
+      <span style="color:var(--muted);font-size:12.5px">(katalog / fiyat listesi gönderilmiş, ${FOLLOW_DAYS} gün geçmiş ya da hâlâ gönderilmemiş)</span>
+      <button class="btn small ghost" style="margin-left:auto" onclick="state.followFilter='due';render()">Bunları filtrele</button></div>
+    <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">${due.slice(0,12).map(c=>`<a href="#" class="nav-link" onclick="selectCustomer('${c.id}');return false;">${esc(displayName(c))}${c.country?' - '+esc(c.country):''}</a>`).join(' · ')}${due.length>12?' · …':''}</div>
+  </div>`;
+}
+function updateFollowTitle(){ const n = followDueCustomers().length; document.title = (n? '('+n+') ' : '') + String(document.title).replace(/^\(\d+\)\s*/,''); }
+
+// ---- hızlı mesaj şablonları ----
+const FS_TPLS = {
+  katalog: {label:'Katalog gönderimi', tr:(n)=>`Merhaba ${n}, FreeSure bebek ayakkabıları güncel kataloğumuzu PDF olarak gönderiyorum. İncelemenizin ardından görüşlerinizi ve sorularınızı memnuniyetle yanıtlarım. Sevgiler, FreeSure`, en:(n)=>`Hello ${n}, please find our current FreeSure baby shoes catalog attached as a PDF. I would be happy to answer any questions once you have had a look. Kind regards, FreeSure`},
+  fiyat: {label:'Fiyat listesi gönderimi', tr:(n)=>`Merhaba ${n}, FreeSure güncel fiyat listemiz ektedir. Sipariş ve seri/numara planlaması için yardımcı olmaktan memnuniyet duyarız. Sevgiler, FreeSure`, en:(n)=>`Hello ${n}, here is our current FreeSure price list. We would be glad to help with your order and size/series planning. Kind regards, FreeSure`},
+  takip: {label:'Takip: katalog/fiyat listesine bakabildiniz mi?', tr:(n)=>`Merhaba ${n}, geçen günlerde gönderdiğimiz katalog ve fiyat listesine göz atabildiniz mi? Beğendiğiniz modeller ya da sormak istedikleriniz varsa memnuniyetle yardımcı olurum. Sevgiler, FreeSure`, en:(n)=>`Hello ${n}, were you able to look at the catalog and price list we sent a few days ago? If you have favorite models or any questions, I will be happy to help. Kind regards, FreeSure`},
+  siparis: {label:'Sipariş hazırlanıyor bilgisi', tr:(n)=>`Merhaba ${n}, siparişiniz hazırlanıyor. Sevkiyata çıktığında ayrıca bilgilendireceğim. Teşekkürler, FreeSure`, en:(n)=>`Hello ${n}, your order is being prepared. I will let you know as soon as it ships. Thank you, FreeSure`},
+  tesekkur: {label:'Teşekkür / tanışma sonrası', tr:(n)=>`Merhaba ${n}, bizi ziyaret ettiğiniz ve tanıştığımız için teşekkür ederim. FreeSure olarak sorularınız için her zaman buradayım.`, en:(n)=>`Hello ${n}, thank you for visiting us and for getting to know FreeSure. I am always here for any questions.`}
+};
+function fsDefaultLang(c){ const k=(c.country||'').toLowerCase(); return (k.indexOf('türk')>=0||k.indexOf('turk')>=0) ? 'tr' : 'en'; }
+function fsMsgFirstName(c){ const n=(c.adSoyad||'').trim().split(/\s+/)[0] || (c.firma||'').trim() || ''; return n; }
+function fsMsgText(c){
+  const lang = state.msgLang || fsDefaultLang(c);
+  const fi = followInfo(c);
+  const tpl = state.msgTpl || (fi && (fi.st==='due') ? 'takip' : (fi && !fi.f.sentAt ? (fi.f.katalog ? 'katalog' : 'fiyat') : 'katalog'));
+  const T = FS_TPLS[tpl]; return {lang, tpl, text: T[lang](fsMsgFirstName(c) || (lang==='tr'?'':'')) };
+}
+function quickMsgHTML(c){
+  const m = fsMsgText(c);
+  return `<div class="extra-info-box" style="margin-bottom:16px">
+    <div style="font-weight:600;margin-bottom:8px">✉ Hızlı mesaj <span style="font-weight:400;color:var(--muted);font-size:12px">(gönderince İletişim Geçmişi'ne otomatik yazılır)</span></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+      <select onchange="state.msgTpl=this.value;render()">${Object.keys(FS_TPLS).map(k=>`<option value="${k}" ${m.tpl===k?'selected':''}>${FS_TPLS[k].label}</option>`).join('')}</select>
+      <select onchange="state.msgLang=this.value;render()"><option value="tr" ${m.lang==='tr'?'selected':''}>Türkçe</option><option value="en" ${m.lang==='en'?'selected':''}>English</option></select>
+    </div>
+    <textarea id="qm-text" style="width:100%;min-height:78px">${esc(m.text)}</textarea>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+      <button class="btn small primary" onclick="fsSendMsg('${c.id}','whatsapp')">● WhatsApp'ta aç</button>
+      <button class="btn small ghost" onclick="fsSendMsg('${c.id}','telegram')">✈ Telegram (kopyala + aç)</button>
+      <button class="btn small ghost" onclick="fsSendMsg('${c.id}','email')">✉ E-posta</button>
+      <button class="btn small ghost" onclick="fsSendMsg('${c.id}','copy')">Kopyala</button>
+    </div>
+  </div>`;
+}
+async function fsSendMsg(cid, channel){
+  const c = state.customers.find(x=>x.id===cid); if(!c) return;
+  const text = (document.getElementById('qm-text')||{}).value || fsMsgText(c).text;
+  const tpl = fsMsgText(c).tpl;
+  const go = href => { const a=document.createElement('a'); a.href=href; a.target='_blank'; a.rel='noopener'; document.body.appendChild(a); a.click(); a.remove(); };
+  const copy = async () => { try{ await navigator.clipboard.writeText(text); }catch(e){} };
+  if(channel==='whatsapp'){
+    const wa = digitsOnly(c.phone); if(!wa){ showToast('Bu müşteride telefon numarası yok'); return; }
+    go('whatsapp://send?phone='+wa+'&text='+encodeURIComponent(text));
+  } else if(channel==='telegram'){
+    await copy(); const u=(c.telegram||'').replace('@','').trim(), wa=digitsOnly(c.phone);
+    const href = u ? ('tg://resolve?domain='+encodeURIComponent(u)) : (wa ? ('tg://resolve?phone='+wa) : null);
+    if(!href){ showToast('Telegram bilgisi yok — metin kopyalandı'); return; }
+    go(href); showToast('Metin kopyalandı — Telegram’da yapıştırın');
+  } else if(channel==='email'){
+    const em=(c.email||'').trim(); if(!em){ showToast('Bu müşteride e-posta yok'); return; }
+    const subj = (state.msgLang||fsDefaultLang(c))==='tr' ? 'FreeSure' : 'FreeSure';
+    go('mailto:'+em+'?subject='+encodeURIComponent(subj)+'&body='+encodeURIComponent(text));
+  } else { await copy(); showToast('Metin kopyalandı'); return; }
+  const chMap = {whatsapp:'whatsapp', telegram:'telegram', email:'email'};
+  const fi = followInfo(c);
+  if(fi && (tpl==='katalog' || tpl==='fiyat')){
+    c.follow.sentAt = localISO(); c.follow.dueAt = addDaysISO(c.follow.sentAt, FOLLOW_DAYS);
+    await followPersist(c, '['+FS_TPLS[tpl].label+'] gönderildi: '+text.slice(0,160), chMap[channel]);
+    showToast(FOLLOW_DAYS+' gün sonra hatırlatılacak');
+  } else {
+    await followPersist(c, '['+FS_TPLS[tpl].label+'] gönderildi: '+text.slice(0,160), chMap[channel]);
+  }
+}
+function followBoxHTML(c){
+  const i = followInfo(c);
+  return `<div class="extra-info-box" style="margin-bottom:16px">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div style="font-weight:600">📌 Katalog / Fiyat Listesi Takibi</div>${i ? followChipHTML(c) : '<span style="color:var(--muted);font-size:12.5px">İşaret yok</span>'}<div style="margin-left:auto">${followMenuHTML(c)}</div></div>
+    ${i ? `<div style="color:var(--muted);font-size:12.5px;margin-top:6px">Talep: ${fmtDate(i.f.requestedAt)} · ${i.f.sentAt?('Gönderildi: '+fmtDate(i.f.sentAt)+' · '):''}Hatırlatma tarihi: ${fmtDate(i.due)}</div>` : ''}
+  </div>`;
+}
+
+// ---- veri kontrolü ----
+function renderDiag(){
+  const custIds = new Set(state.customers.map(c=>c.id));
+  const orphan = state.orders.filter(o=>!custIds.has(o.customerId));
+  const byPhone = {}; state.customers.forEach(c=>{ const k=digitsOnly(c.phone); if(k.length>=7) (byPhone[k]=byPhone[k]||[]).push(c); });
+  const dupPhone = Object.values(byPhone).filter(l=>l.length>1);
+  const byName = {}; state.customers.forEach(c=>{ const k=displayName(c).toLowerCase().replace(/\s+/g,' ').trim(); (byName[k]=byName[k]||[]).push(c); });
+  const dupName = Object.values(byName).filter(l=>l.length>1);
+  const noChan = state.customers.filter(c=>!digitsOnly(c.phone) && !(c.email||'').trim() && !(c.telegram||'').trim() && !(c.instagram||'').trim());
+  const noCountry = state.customers.filter(c=>!(c.country||'').trim());
+  const drafts = state.orders.filter(o=>isRichOrder(o) && o.status==='draft');
+  const stale = state.customers.filter(c=>{ const l=lastContactDate(c.id); return !l || daysBetween(l, localISO())>=60; });
+  const sec = (t,list,fmt,hint)=>`<div class="extra-info-box" style="margin-bottom:12px"><div style="font-weight:600">${t} <span class="status-pill ${list.length?'warn':'good'}">${list.length}</span></div>${hint?`<div style="color:var(--muted);font-size:12.5px;margin:4px 0">${hint}</div>`:''}${list.length?`<div style="max-height:220px;overflow:auto;font-size:13px;margin-top:6px">${list.slice(0,60).map(fmt).join('<br>')}${list.length>60?'<br>…':''}</div>`:''}</div>`;
+  const link = c=>`<a href="#" class="nav-link" onclick="selectCustomer('${c.id}');return false;">${esc(displayName(c))}${c.country?' - '+esc(c.country):''}</a>`;
+  return `<div style="max-width:820px;margin:0 auto;padding:0 16px 60px">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin:6px 0 14px"><h2 style="margin:0">🔍 Veri Kontrolü</h2><button class="btn ghost small" onclick="state.view='list';render()">← Listeye dön</button></div>
+    ${sec('Müşterisi bulunamayan siparişler', orphan, o=>esc((o.orderNo||o.id)+' · '+(o.status||'')+' · customerId: '+o.customerId), 'Bu siparişler hiçbir müşteri kaydına bağlı değil — müşteri listesinde "sipariş yok" görünmesinin tipik nedeni.')}
+    ${sec('Taslak siparişler', drafts, o=>{ const c=state.customers.find(x=>x.id===o.customerId); return esc(o.orderNo||o.id)+' · '+(c?link(c):'(müşteri yok)'); }, 'Henüz onaylanmamış siparişler (fuar siparişleri dahil).')}
+    ${sec('Aynı telefon numarası birden fazla kayıtta', dupPhone, l=>l.map(link).join(' / '), 'Olası mükerrer kayıtlar.')}
+    ${sec('Aynı isimde birden fazla kayıt', dupName, l=>l.map(link).join(' / '), '')}
+    ${sec('Hiç iletişim bilgisi olmayan müşteriler', noChan, link, 'Telefon, e-posta, Telegram ve Instagram boş.')}
+    ${sec('Ülkesi boş müşteriler', noCountry, link, '"Müşteri/kişi adı - Ülke" düzeni için ülke alanı dolu olmalı.')}
+    ${sec('60 gündür (veya hiç) iletişim kurulmamış', stale, link, '')}
+  </div>`;
+}
+
 function getFilteredSortedCustomers(){
   const filtered = state.customers.filter(c=>{
     if(state.countryFilter && c.country !== state.countryFilter) return false;
+    if(state.orderFilter && !orderFilterMatch(c.id, state.orderFilter)) return false;
+    if(state.followFilter && !followFilterMatch(c, state.followFilter)) return false;
+    if(state.howMetFilter && (c.howMet||'').trim() !== state.howMetFilter) return false;
     if(state.search){
       const q = state.search.toLowerCase();
       const hay = ((c.adSoyad||'') + ' ' + (c.firma||'') + ' ' + (c.name||'')).toLowerCase();
@@ -1897,11 +2123,32 @@ function renderList(){
   const allSelected = visibleIds.length>0 && visibleIds.every(id=>state.selectedCustomers.has(id));
   const selectedCount = state.selectedCustomers.size;
 
-  let out = `<div class="toolbar">
+  const howMets = [...new Set(state.customers.map(c=>(c.howMet||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'tr'));
+  let out = followBannerHTML() + `<div class="toolbar">
     <select onchange="setCountryFilter(this.value)">
       <option value="">Tüm ülkeler</option>
       ${countries.map(c=>`<option value="${attrEsc(c)}" ${state.countryFilter===c?'selected':''}>${esc(c)}</option>`).join('')}
     </select>
+    <select onchange="state.orderFilter=this.value;render()" title="Sipariş durumuna göre filtrele">
+      <option value="">Sipariş: tümü</option>
+      <option value="active" ${state.orderFilter==='active'?'selected':''}>Siparişi olan / hazırlanan (taslak+onaylı+hazırlanıyor)</option>
+      <option value="draft" ${state.orderFilter==='draft'?'selected':''}>Taslak sipariş</option>
+      <option value="approved" ${state.orderFilter==='approved'?'selected':''}>Onaylanmış sipariş</option>
+      <option value="packed" ${state.orderFilter==='packed'?'selected':''}>Hazırlanıyor</option>
+      <option value="delivered" ${state.orderFilter==='delivered'?'selected':''}>Teslim edilmiş</option>
+      <option value="any" ${state.orderFilter==='any'?'selected':''}>Herhangi bir siparişi olan</option>
+      <option value="none" ${state.orderFilter==='none'?'selected':''}>Hiç siparişi olmayan</option>
+    </select>
+    <select onchange="state.followFilter=this.value;render()" title="Katalog / fiyat listesi takibi">
+      <option value="">Takip: tümü</option>
+      <option value="flag" ${state.followFilter==='flag'?'selected':''}>📌 Katalog/fiyat istemiş (açık)</option>
+      <option value="unsent" ${state.followFilter==='unsent'?'selected':''}>Henüz gönderilmemiş</option>
+      <option value="sent" ${state.followFilter==='sent'?'selected':''}>Gönderilmiş, cevap bekleniyor</option>
+      <option value="due" ${state.followFilter==='due'?'selected':''}>⏰ Tekrar sorma zamanı gelen</option>
+    </select>
+    ${howMets.length ? `<select onchange="state.howMetFilter=this.value;render()" title="Nasıl tanıştık"><option value="">Tanışma: tümü</option>${howMets.map(h=>`<option value="${attrEsc(h)}" ${state.howMetFilter===h?'selected':''}>${esc(h)}</option>`).join('')}</select>` : ''}
+    ${(state.orderFilter||state.followFilter||state.howMetFilter) ? `<button class="btn ghost small" onclick="state.orderFilter='';state.followFilter='';state.howMetFilter='';render()">✕ Filtreleri temizle</button>` : ''}
+    <button class="btn ghost small" onclick="state.view='diag';render()">🔍 Veri Kontrolü</button>
     <select onchange="setSortBy(this.value)">
       <option value="name-asc" ${state.sortBy==='name-asc'?'selected':''}>İsme Göre (A-Z)</option>
       <option value="name-desc" ${state.sortBy==='name-desc'?'selected':''}>İsme Göre (Z-A)</option>
@@ -1950,11 +2197,11 @@ function renderList(){
           <div onclick="event.stopPropagation()"><input type="checkbox" ${state.selectedCustomers.has(c.id)?'checked':''} onchange="toggleCustomerSelect('${c.id}')" /></div>
           <div class="name-cell">
             <div class="name-row"><span class="cust-id">${customerCodeDisplay(c)}</span>${nameLineHTML(c)}</div>
-            <div style="margin-top:5px">${lastContactPillHTML(c.id)}</div>
+            <div style="margin-top:5px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">${lastContactPillHTML(c.id)}${followChipHTML(c)}${followMenuHTML(c)}</div>
             <div class="mini-meta">Kayıt: ${c.createdAt?fmtDate(c.createdAt):'—'} · Toplam: ${amtFor(c.id, totalOrderValue(ordersFor(c.id)))}${lastOrderOf(ordersFor(c.id)) ? ' · Son sipariş: '+amtFor(c.id, orderAmount(lastOrderOf(ordersFor(c.id)))) : ''} · <span style="color:${balanceColor(customerBalance(c.id,ordersFor(c.id)))}">Bakiye: ${balanceLabelFor(c.id, customerBalance(c.id,ordersFor(c.id)))}</span></div>
           </div>
           <div style="color:var(--muted)">${esc(c.country)}</div>
-          <div>${statusPillHTML(ordersFor(c.id))}</div>
+          <div>${orderChipsHTML(c.id)}${statusPillHTML(ordersFor(c.id))}</div>
           <div>${channelButtonsHTML(c)}</div>
           <div style="text-align:right;display:flex;gap:6px;justify-content:flex-end">
             <button class="btn small ghost" onclick="event.stopPropagation();openEditCustomerModal('${c.id}')">Düzenle</button>
@@ -2023,6 +2270,9 @@ function renderDetail(customer){
     ${statusPillHTML(orders)}
   </div>
 
+  ${orderChipsHTML(customer.id) ? `<div style="margin:-4px 0 14px"><span style="color:var(--muted);font-size:12.5px;margin-right:6px">Güncel sipariş durumu:</span>${orderChipsHTML(customer.id)}</div>` : ''}
+  ${followBoxHTML(customer)}
+  ${quickMsgHTML(customer)}
   ${(customer.address || customer.social || customer.instagram || customer.howMet || customer.notes || customer.companyType || customer.contactTitle || customer.website || customer.phone2) ? `<div class="extra-info-box">
     ${customer.companyType ? `<div class="extra-info-row"><span class="extra-info-label">Şirket Türü</span><span class="extra-info-value">${esc(customer.companyType)}</span></div>` : ''}
     ${customer.contactTitle ? `<div class="extra-info-row"><span class="extra-info-label">Kontak Ünvanı</span><span class="extra-info-value">${esc(customer.contactTitle)}</span></div>` : ''}
