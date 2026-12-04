@@ -841,11 +841,11 @@ function channelButtonsHTML(c){
   const wa2 = digitsOnly(c.phone2);
   const wa2Href = wa2 ? ('whatsapp://send?phone=' + wa2) : null;
   return `<div class="chan-buttons" onclick="event.stopPropagation()">
-    <a class="chan-btn wa${waHref?'':' disabled'}" href="${waHref||'#'}" title="WhatsApp — uygulamayı doğrudan açar (kurulu olmalı)">●</a>
-    <a class="chan-btn tg${tgHref?'':' disabled'}" href="${attrEsc(tgHref||'#')}" title="${tgUsername ? 'Telegram (kullanıcı adı) — uygulamayı doğrudan açar' : (wa ? 'Telegram — telefon no ile, sadece uygulama kuruluysa açılır' : 'Telegram')}">✈</a>
-    <a class="chan-btn ig${igHref?'':' disabled'}" href="${attrEsc(igHref||'#')}" target="_blank" rel="noopener" title="Instagram">📷</a>
-    <a class="chan-btn em${em?'':' disabled'}" href="${em?('mailto:'+attrEsc(em)):'#'}" title="E-posta">✉</a>
-    ${wa2Href ? `<a class="chan-btn wa" href="${wa2Href}" title="2. Telefon (WhatsApp) — uygulamayı doğrudan açar" style="position:relative">●<span style="position:absolute;bottom:-3px;right:-3px;background:var(--accent);color:#fff;border-radius:50%;width:12px;height:12px;font-size:8px;line-height:12px;text-align:center">2</span></a>` : ''}
+    <a class="chan-btn wa${waHref?'':' disabled'}" href="${waHref||'#'}" onclick="chanClick('${c.id}','whatsapp',${waHref?1:0})" title="WhatsApp — uygulamayı doğrudan açar (kurulu olmalı)">●</a>
+    <a class="chan-btn tg${tgHref?'':' disabled'}" href="${attrEsc(tgHref||'#')}" onclick="chanClick('${c.id}','telegram',${tgHref?1:0})" title="${tgUsername ? 'Telegram (kullanıcı adı) — uygulamayı doğrudan açar' : (wa ? 'Telegram — telefon no ile, sadece uygulama kuruluysa açılır' : 'Telegram')}">✈</a>
+    <a class="chan-btn ig${igHref?'':' disabled'}" href="${attrEsc(igHref||'#')}" target="_blank" rel="noopener" onclick="chanClick('${c.id}','other',${igHref?1:0})" title="Instagram">📷</a>
+    <a class="chan-btn em${em?'':' disabled'}" href="${em?('mailto:'+attrEsc(em)):'#'}" onclick="chanClick('${c.id}','email',${em?1:0})" title="E-posta">✉</a>
+    ${wa2Href ? `<a class="chan-btn wa" href="${wa2Href}" onclick="chanClick('${c.id}','whatsapp',1)" title="2. Telefon (WhatsApp) — uygulamayı doğrudan açar" style="position:relative">●<span style="position:absolute;bottom:-3px;right:-3px;background:var(--accent);color:#fff;border-radius:50%;width:12px;height:12px;font-size:8px;line-height:12px;text-align:center">2</span></a>` : ''}
   </div>`;
 }
 
@@ -2002,6 +2002,55 @@ function renderDiag(){
     ${sec('60 gündür (veya hiç) iletişim kurulmamış', stale, link, '')}
   </div>`;
 }
+
+// ================= GÖRÜŞME NOTU HATIRLATICI =================
+// WhatsApp/Telegram/e-posta düğmesine basılınca bekleyen görüşme kaydedilir; uygulamadan dönüşte not kartı açılır.
+const PENDING_KEY = 'fs_mm_pending_chat';
+function chanClick(cid, channel, ok){
+  if(!ok) return;
+  try{ localStorage.setItem(PENDING_KEY, JSON.stringify({cid, channel, at: Date.now()})); }catch(e){}
+}
+function pendingChat(){ try{ return JSON.parse(localStorage.getItem(PENDING_KEY)||'null'); }catch(e){ return null; } }
+function clearPendingChat(){ try{ localStorage.removeItem(PENDING_KEY); }catch(e){} const el=document.getElementById('chat-note-card'); if(el) el.remove(); }
+function chatNoteCheck(force){
+  if(!state.loaded) return;
+  const p = pendingChat(); if(!p) return;
+  if(!force && Date.now() - p.at < 4000) return;           // uygulama henüz açılıyor
+  if(Date.now() - p.at > 12*3600*1000){ clearPendingChat(); return; }
+  const c = state.customers.find(x=>x.id===p.cid); if(!c){ clearPendingChat(); return; }
+  if(document.getElementById('chat-note-card')) return;
+  const when = new Date(p.at); const hm = String(when.getHours()).padStart(2,'0')+':'+String(when.getMinutes()).padStart(2,'0');
+  const chips = ['Katalog istedi','Fiyat listesi istedi','Cevap vermedi','Daha sonra aranacak','Sipariş verecek','İlgilenmiyor'];
+  const d = document.createElement('div'); d.id='chat-note-card';
+  d.style.cssText='position:fixed;right:16px;bottom:16px;z-index:9999;width:min(420px,calc(100vw - 32px));background:#fff;border:1px solid #D9C48A;border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.25);padding:14px;color:#222';
+  d.innerHTML = `<div style="font-weight:700;margin-bottom:2px">📝 Görüşme notu al</div>
+    <div style="font-size:12.5px;color:#666;margin-bottom:8px">${esc(displayName(c))}${c.country?' - '+esc(c.country):''} · ${esc(CHANNEL_LABEL[p.channel]||p.channel)} · ${hm}</div>
+    <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px">${chips.map(t=>`<button type="button" class="btn ghost small" style="font-size:11.5px;padding:3px 8px" onclick="chatNoteChip(this)">${esc(t)}</button>`).join('')}</div>
+    <textarea id="chat-note-text" style="width:100%;min-height:70px;box-sizing:border-box" placeholder="Ne konuştunuz? (katalog/fiyat istedi, sipariş, sonraki adım…)"></textarea>
+    <label style="display:flex;gap:6px;align-items:center;font-size:12.5px;margin:8px 0"><input type="checkbox" id="chat-note-kat"> Katalog / fiyat listesi istedi → 5 gün takip</label>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn small primary" onclick="chatNoteSave()">Kaydet</button><button class="btn small ghost" onclick="chatNoteSave(true)">Notsuz kaydet</button><button class="btn small ghost" onclick="chatNoteOpen()">Müşteriyi aç</button><button class="btn small ghost" style="margin-left:auto" onclick="clearPendingChat()">Görüşme olmadı</button></div>`;
+  document.body.appendChild(d);
+}
+function chatNoteChip(b){ const t=document.getElementById('chat-note-text'); const v=b.textContent.trim(); t.value = t.value ? (t.value.replace(/[\s.]+$/,'')+'. '+v) : v; if(/Katalog|Fiyat/.test(v)) document.getElementById('chat-note-kat').checked = true; }
+function chatNoteOpen(){ const p=pendingChat(); if(p) selectCustomer(p.cid); }
+async function chatNoteSave(noNote){
+  const p = pendingChat(); if(!p) return clearPendingChat();
+  const c = state.customers.find(x=>x.id===p.cid); if(!c) return clearPendingChat();
+  const note = noNote ? '' : (document.getElementById('chat-note-text').value||'').trim();
+  const kat = !noNote && document.getElementById('chat-note-kat').checked;
+  clearPendingChat();
+  const d = new Date(p.at);
+  const contact = {id:uid(), customerId:c.id, date:localISO(d), time:String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'), channel:p.channel, note: note || '(not alınmadı)', createdBy: session.displayName};
+  state.contacts = [...state.contacts, contact];
+  if(kat){ const f=Object.assign({}, (followInfo(c)||{}).f||{}); f.katalog=true; f.fiyat=true; f.closed=false; if(!f.requestedAt) f.requestedAt=localISO(); f.dueAt=addDaysISO(localISO(), FOLLOW_DAYS); c.follow=f; state.customers=state.customers.map(x=>x.id===c.id?c:x); }
+  render();
+  await saveKey('contact:'+contact.id, contact);
+  if(kat) await saveKey('customer:'+c.id, c);
+  showToast('Görüşme kaydedildi');
+}
+document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible') setTimeout(()=>chatNoteCheck(false), 600); });
+window.addEventListener('focus', ()=>setTimeout(()=>chatNoteCheck(false), 600));
+setInterval(()=>chatNoteCheck(false), 15000);
 
 function getFilteredSortedCustomers(){
   const filtered = state.customers.filter(c=>{
