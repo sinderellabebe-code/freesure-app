@@ -183,6 +183,9 @@
   .extra-info-row{display:flex;justify-content:space-between;gap:12px;padding:3px 0;font-size:13px;}
   .extra-info-label{color:var(--muted);}
   .extra-info-value{font-variant-numeric:tabular-nums;text-align:right;font-weight:600;}
+.sc-choice{display:flex;gap:8px;align-items:flex-start;font-size:13px;padding:7px 8px;border:1px solid var(--line);border-radius:6px;margin-top:6px;cursor:pointer}
+.sc-choice.on{border-color:var(--danger);background:var(--danger-bg)}
+.sc-choice input{margin-top:3px}
 .sc-box{display:flex;gap:14px;align-items:center;border:2px solid #B45309;background:#FFF7ED;border-radius:8px;padding:12px 14px;margin:10px 0 4px}
 .sc-mode-bar{position:sticky;top:0;z-index:40;display:flex;align-items:center;gap:12px;padding:10px 16px;margin:0 0 12px;color:#fff;border-radius:6px;
   background:repeating-linear-gradient(135deg,#B45309 0,#B45309 18px,#C2410C 18px,#C2410C 36px);box-shadow:0 2px 8px rgba(0,0,0,.18)}
@@ -1521,7 +1524,10 @@ function scCountKnown(barcode, item){
 function renderScBox(){
   const L = state.scLast;
   if(!L || state.stockCountUnknownBarcode || !state.activeStockCount) return '';
+  const img = imageForRefColor(L.refNo, L.colorName);
   return `<div class="sc-box">
+    ${img ? `<img src="${img}" alt="" style="width:92px;height:92px;object-fit:contain;background:#fff;border:1px solid #F3C9A3;border-radius:6px;flex:none" />`
+          : `<div style="width:92px;height:92px;flex:none;display:flex;align-items:center;justify-content:center;text-align:center;border:1.5px dashed #F3C9A3;border-radius:6px;color:var(--muted);font-size:10.5px;background:#fff">Resim<br>yok</div>`}
     <div style="flex:1;min-width:0">
       <div style="font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:#9A3412;font-weight:800">Son okutulan</div>
       <div style="font-weight:800;font-size:16px;margin:2px 0">${esc(L.refNo)} · ${esc(L.colorName)} · ${esc(L.sizeLabel)}</div>
@@ -1533,24 +1539,7 @@ function renderScBox(){
     </div>
   </div>`;
 }
-// Yönetici: hiç sayılmayan (stoğu olan) kalemleri 0 adetle sayıma ekle — kontrol edilip depoda olmadığı görülenler için
-async function scZeroUncounted(){
-  const p = state.stockCountFinalizePreview; if(!p) return;
-  const x = scPreviewExtras(p);
-  if(!x.uncounted.length) return;
-  if(!confirm(x.uncounted.length + ' kalem (' + x.uncSum + ' çift) 0 adet sayılmış olarak eklenecek. Onaylarsanız sayım bitince bu ürünlerin stoğu 0 olur.\n\nBu ürünlerin depoda OLMADIĞINI kontrol ettiniz mi?')) return;
-  state.stockCountRunning = true; render();
-  try{
-    const d = await scPostEntries(state.activeStockCount.id, x.uncounted.map(w=>({barcode:w.barcode, countedQty:0})), 'Yönetici · sayılmayan → 0 (' + scMyName() + ')');
-    if(!(d && d.ok)) throw new Error((d && (d.message||d.error)) || 'yanıt yok');
-    await scFetchActive();
-    const res = await fetch(API_URL + '?action=previewStockCountFinalization&countId=' + encodeURIComponent(state.activeStockCount.id) + scAuthQ());
-    const data = await res.json();
-    if(data && data.ok){ state.stockCountFinalizePreview = data.preview; state.scAckUnc = false; }
-    showToast(x.uncounted.length + ' kalem 0 olarak eklendi');
-  }catch(e){ showToast('Eklenemedi (' + (e && e.message || 'hata') + ')'); }
-  state.stockCountRunning = false; render();
-}
+
 
 // Sayım sürerken sayfanın üstünde sürekli duran uyarı şeridi
 function renderStockCountModeBar(){
@@ -1740,7 +1729,7 @@ async function submitStockCountLocalEntries(auto){
         let data = null;
         try{ data = await scPostEntries(cid, payload, scCounterName()); }catch(e){ data = null; }
         if(data && data.ok){
-          scReadLocal(); scSubtract(items); scSaveLocal(); scWriteInflight(null); sentOk = true; scHbLast = {pending:stockCountLocalTotal(), at:Date.now()};
+          scReadLocal(); scSubtract(items); scSaveLocal(); scWriteInflight(null); sentOk = true; if(state.scLast && !state.stockCountLocalEntries[state.scLast.barcode]) state.scLast = null; scHbLast = {pending:stockCountLocalTotal(), at:Date.now()};
         } else if(data && data.error){
           scWriteInflight(null);
           msg = data.error==='count_not_active' ? 'Sayım artık aktif değil — okutmalar gönderilemedi, bu cihazda saklı'
@@ -1748,7 +1737,7 @@ async function submitStockCountLocalEntries(auto){
         } else {
           // Cevap gelmedi: istek sunucuya ulaşmış olabilir. Sunucudan kontrol et; ulaştıysa yerelden düş.
           let r = null; try{ await scFetchActive(); r = scResolveInflight(scServerMine()); }catch(e){}
-          if(r==='landed') sentOk = true;
+          if(r==='landed'){ sentOk = true; if(state.scLast && !state.stockCountLocalEntries[state.scLast.barcode]) state.scLast = null; }
           else msg = 'Sunucuya bağlanılamadı — okutmalar bu cihazda saklı, tekrar denenecek';
         }
         if(sentOk){
@@ -1801,13 +1790,14 @@ async function openStockCountFinalizePreview(){
   state.stockCountRunning = true; render();
   try{
     await scFetchActive();
+    try{ const all = await loadAll(); const wi = Object.keys(all).filter(k=>k.indexOf('warehouseItem:')===0 && all[k]).map(k=>all[k]); if(wi.length) state.warehouseItems = wi; }catch(e){}
     const pend = scPendingDevices();
     if(pend.length && !confirm('Şu cihazlarda gönderilmemiş okutma görünüyor:\n\n' + pend.map(e=>'• ' + e.countedBy + ': ' + e.countedQty + ' adet (' + (e.countedAt?fmtDateTimeOrder(e.countedAt):'') + ')').join('\n') + '\n\nBu cihazlarda sayım ekranını açıp "Listeyi Gönder"e basılmalı. Yine de önizlemeye geçilsin mi?')){ state.stockCountRunning = false; render(); return; }
     const res = await fetch(API_URL + '?action=previewStockCountFinalization&countId=' + encodeURIComponent(state.activeStockCount.id) + scAuthQ());
     const data = await res.json();
     if(data && data.ok){
       state.stockCountFinalizePreview = data.preview;
-      state.scAckUnc = false;
+      state.scUncChoice = null;
       state.stockCountView = 'finalizePreview';
     } else {
       showToast('Önizleme yüklenemedi');
@@ -1818,10 +1808,20 @@ async function openStockCountFinalizePreview(){
 }
 async function confirmFinalizeStockCount(){
   const x = state.stockCountFinalizePreview ? scPreviewExtras(state.stockCountFinalizePreview) : null;
-  if(x && x.uncounted.length && !state.scAckUnc){ showToast('Önce sayılmayan ürünler kutucuğunu işaretleyin'); return; }
-  if(!confirm('Bu işlem geri alınamaz: stok miktarları sayılan değerlere göre güncellenecek ve farklar için düzeltme hareketleri oluşturulacak. Onaylıyor musunuz?')) return;
+  const unc = x ? x.uncounted : [];
+  const choice = unc.length ? state.scUncChoice : 'none';
+  if(unc.length && !choice){ showToast('Önce sayılmayan ürünler için bir seçim yapın'); return; }
+  const uncLine = !unc.length ? '' : (choice==='zero'
+      ? '\n\n• Hiç sayılmayan ' + unc.length + ' kalemin (' + x.uncSum + ' çift) stoğu 0 YAPILACAK.'
+      : '\n\n• Hiç sayılmayan ' + unc.length + ' kalemin (' + x.uncSum + ' çift) stoğu OLDUĞU GİBİ KALACAK.');
+  if(!confirm('Bu işlem geri alınamaz.\n\n• Sayılan ürünlerin stoğu sayılan miktara göre güncellenecek ve farklar için düzeltme hareketi oluşturulacak.' + uncLine + '\n\nOnaylıyor musunuz?')) return;
   state.stockCountRunning = true; render();
   try{
+    if(choice==='zero'){
+      // Sayılmayanları 0 adet sayılmış olarak ekle; sunucu bitirirken bunları da 0'a çeker
+      const zd = await scPostEntries(state.activeStockCount.id, unc.map(w=>({barcode:w.barcode, countedQty:0})), 'Yönetici · sayılmayan → 0 (' + scMyName() + ')');
+      if(!(zd && zd.ok)){ showToast('Sayılmayanlar 0 olarak eklenemedi — sayım bitirilmedi. Tekrar deneyin.'); state.stockCountRunning = false; render(); return; }
+    }
     // Bekleyen-adet bildirim satırlarını sıfırla (stoğa etkileri yok; özet temiz kalsın)
     const hb = (state.stockCountSubmittedEntries||[]).filter(e=>scIsHb(e) && (Number(e.countedQty)||0)!==0);
     for(const e of hb){ try{ await scPostEntries(state.activeStockCount.id, [{barcode:e.barcode, countedQty:0}], e.countedBy); }catch(err){} }
@@ -5585,10 +5585,9 @@ function renderStockCountFinalizePreviewView(){
       </div>
       ${pend.length?`<div class="bulk-result error" style="display:block;font-size:12.5px;margin-bottom:10px">⚠ Gönderilmemiş okutma bildiren cihaz var: ${pend.map(e=>esc(e.countedBy)+' ('+e.countedQty+' adet)').join(', ')}. Bu okutmalar sayıma dahil DEĞİL.</div>`:''}
       ${x.unknown.length?`<div class="bulk-result error" style="display:block;font-size:12.5px;margin-bottom:10px">⚠ Sistemde kaydı olmayan ${x.unknown.length} barkod sayılmış (${x.unknownSum} çift). Bunların stoğu <b>güncellenmeyecek</b>. Önce depoya tanımlayın: ${x.unknown.slice(0,8).map(r=>esc(r.barcode)).join(', ')}${x.unknown.length>8?'…':''}</div>`:''}
-      ${needAck?`<details style="margin-bottom:10px"><summary style="cursor:pointer;font-size:13px;font-weight:700;color:var(--danger)">Hiç sayılmayan ${x.uncounted.length} kalem — stokları DEĞİŞMEYECEK (listeyi gör)</summary>
+      ${needAck?`<details style="margin-bottom:10px"><summary style="cursor:pointer;font-size:13px;font-weight:700;color:var(--danger)">Hiç sayılmayan ${x.uncounted.length} kalem / ${x.uncSum} çift (listeyi gör)</summary>
         <div style="max-height:200px;overflow-y:auto;font-size:12.5px;margin-top:6px">${x.uncounted.map(w=>`<div style="display:flex;gap:8px;padding:3px 0;border-bottom:1px solid var(--line)"><span style="flex:1">${esc(w.refNo)} · ${esc(w.colorName)} · ${esc(w.sizeLabel)} <span style="color:var(--muted)">${esc(w.barcode)}</span></span><span style="font-weight:700">${Number(w.stock)||0}</span></div>`).join('')}</div>
-        <div class="field-msg">Önce bu ürünlerin depoda olup olmadığını kontrol edin; varsa sayıp okutun. Kontrol edildi ve depoda <b>gerçekten yoksa</b> aşağıdaki düğmeyle 0 olarak sayıma ekleyebilirsiniz (stokları 0'a iner).</div>
-        <button class="btn ghost small" style="margin-top:6px;color:var(--danger)" ${running?'disabled':''} onclick="scZeroUncounted()">Sayılmayanların hepsini 0 olarak sayıma ekle…</button>
+        <div class="field-msg">Listede depoda olan bir ürün varsa önce sayılıp okutulmalı.</div>
       </details>`:''}
       <div style="max-height:300px;overflow-y:auto;margin-bottom:12px">
         <table class="depo-table" style="min-width:100%">
@@ -5604,10 +5603,16 @@ function renderStockCountFinalizePreviewView(){
         </table>
       </div>
       <button class="btn ghost" style="width:100%;margin-bottom:10px" onclick="scPreviewExcel()">⬇ Karşılaştırmayı Excel olarak indir (sayılmayanlar ve depocu kayıtları dahil)</button>
-      ${needAck?`<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-bottom:10px;cursor:pointer"><input type="checkbox" ${state.scAckUnc?'checked':''} onchange="state.scAckUnc=this.checked;render()" style="margin-top:3px" /> <span>Hiç sayılmayan ${x.uncounted.length} kalemin (${x.uncSum} çift) stoğunun değişmeyeceğini gördüm.</span></label>`:''}
+      ${needAck?`<div style="border:2px solid var(--danger);border-radius:8px;padding:10px 12px;margin-bottom:12px">
+        <div style="font-weight:800;font-size:13.5px;margin-bottom:8px">Hiç sayılmayan ${x.uncounted.length} kalem (${x.uncSum} çift) ne olsun? <span style="color:var(--danger)">Seçim zorunlu</span></div>
+        <label class="sc-choice ${state.scUncChoice==='zero'?'on':''}"><input type="radio" name="sc-unc" ${state.scUncChoice==='zero'?'checked':''} onchange="state.scUncChoice='zero';render()" />
+          <span><b>Stoklarını 0 yap</b> — depoda olmadıklarından eminim (tüm depo sayıldı).</span></label>
+        <label class="sc-choice ${state.scUncChoice==='keep'?'on':''}"><input type="radio" name="sc-unc" ${state.scUncChoice==='keep'?'checked':''} onchange="state.scUncChoice='keep';render()" />
+          <span><b>Stoklarını olduğu gibi bırak</b> — depo kısmen sayıldı / bu ürünler sayımın dışında.</span></label>
+      </div>`:''}
       <div class="modal-actions">
         <button class="btn ghost" ${running?'disabled':''} onclick="state.stockCountView='main';render();">Vazgeç</button>
-        <button class="btn primary" ${running||(needAck&&!state.scAckUnc)?'disabled':''} onclick="confirmFinalizeStockCount()">${running?'⏳ Kaydediliyor…':'✓ Onayla ve Stoğu Güncelle'}</button>
+        <button class="btn primary" ${running||(needAck&&!state.scUncChoice)?'disabled':''} onclick="confirmFinalizeStockCount()">${running?'⏳ Kaydediliyor…':'✓ Onayla ve Stoğu Güncelle'}</button>
       </div>
     </div>
   </div>`;
