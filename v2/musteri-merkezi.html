@@ -1197,6 +1197,7 @@ async function saveCustomer(cust){
     cust.createdBy = session.displayName;
   } else {
     if(orig.follow && !cust.follow) cust.follow = orig.follow; // katalog/fiyat takibi düzenlemede silinmesin
+    if(orig.msgLang && cust.msgLang === undefined) cust.msgLang = orig.msgLang;
     cust.customerNo = orig.customerNo;
     cust.createdAt = orig.createdAt;
     cust.createdBy = orig.createdBy;
@@ -1521,12 +1522,13 @@ function submitCustomerModal(){
   const social = document.getElementById('m-social').value.trim();
   const instagram = document.getElementById('m-instagram').value.trim().replace('@','');
   const howMet = document.getElementById('m-howmet').value.trim();
+  const msgLang = (document.getElementById('m-msglang')||{}).value || '';
   const notes = document.getElementById('m-notes').value.trim();
   if((!adSoyad && !firma) || !country){ showToast('Ad Soyad veya Firma, ve Ülke zorunludur'); return; }
   if(email && !isValidEmail(email)){ showToast('E-posta geçersiz — "@" ve alan adını kontrol edin'); return; }
   const existingId = (state.modalMode && state.modalMode !== 'new') ? state.modalMode.id : null;
   const _obEl = document.getElementById('m-openbal'); const _origC = existingId ? state.customers.find(c=>c.id===existingId) : null; const openingBalance = (session.role==='admin' && _obEl) ? (parseFloat(_obEl.value)||0) : ((_origC && _origC.openingBalance) || 0);
-  saveCustomer({ id: existingId || uid(), openingBalance, adSoyad, firma, country, phone, phone2, telegram, instagram, email, companyType, contactTitle, website, address, social, howMet, notes });
+  saveCustomer({ id: existingId || uid(), openingBalance, adSoyad, firma, country, phone, phone2, telegram, instagram, email, companyType, contactTitle, website, address, social, howMet, msgLang, notes });
 }
 
 // ---------- bulk import ----------
@@ -2057,6 +2059,32 @@ window.addEventListener('focus', ()=>setTimeout(()=>chatNoteCheck(false), 600));
 setInterval(()=>chatNoteCheck(false), 15000);
 
 
+// ---------- Mesaj dili ----------
+const LANG_NAME = {tr:'Türkçe', en:'English', ar:'العربية (Arapça)', ru:'Русский (Rusça)'};
+const LANG_SHORT = {tr:'TR', en:'EN', ar:'AR', ru:'RU'};
+const COUNTRY_LANG = (function(){
+  const m = {};
+  const add = (lang, names) => names.forEach(n => m[normCountry(n)] = lang);
+  function normCountry(x){ return String(x||'').toLocaleLowerCase('tr').replace(/[ıİ]/g,'i').replace(/[^a-z0-9ğüşöçâîû ]/g,'').replace(/\s+/g,' ').trim(); }
+  COUNTRY_LANG_NORM = normCountry;
+  add('tr', ['Türkiye','Turkiye','Turkey','KKTC','Kuzey Kıbrıs']);
+  add('ar', ['Mısır','Misir','Egypt','Suudi Arabistan','Saudi Arabia','Birleşik Arap Emirlikleri','BAE','UAE','United Arab Emirates','Irak','Iraq','Ürdün','Urdun','Jordan','Lübnan','Lubnan','Lebanon','Libya','Fas','Morocco','Cezayir','Algeria','Tunus','Tunisia','Kuveyt','Kuwait','Katar','Qatar','Bahreyn','Bahrain','Umman','Oman','Yemen','Sudan','Suriye','Syria','Filistin','Palestine']);
+  add('ru', ['Rusya','Russia','Kazakistan','Kazakhstan','Özbekistan','Uzbekistan','Belarus','Beyaz Rusya','Kırgızistan','Kyrgyzstan','Tacikistan','Tajikistan']);
+  return m;
+})();
+var COUNTRY_LANG_NORM;
+function langFromCountry(country){ return COUNTRY_LANG[COUNTRY_LANG_NORM(country)] || 'en'; }
+function custLang(c){ return (c && c.msgLang) || langFromCountry(c && c.country); }
+// Yazılan metnin dilini yazı türünden tahmin et (emin değilse null)
+function guessLang(text){
+  const t = String(text||'');
+  if(/[\u0600-\u06FF]/.test(t)) return 'ar';
+  if(/[\u0400-\u04FF]/.test(t)) return 'ru';
+  if(/[ığşİĞŞçÇöÖüÜ]/.test(t) || /\b(merhaba|selam|teşekkür|tesekkur|fiyat|katalog|lütfen|lutfen|nasıl|nasil|siparis|sipariş)\b/i.test(t)) return 'tr';
+  if(/\b(hello|hi|dear|please|price|catalog|catalogue|thanks|thank you|order|shoes|send|how much)\b/i.test(t)) return 'en';
+  return null;
+}
+
 // ---------- WhatsApp gelen kutusu (otomatik hat) ----------
 // Mesajlar Supabase'deki wa_inbox tablosuna Edge Function (whatsapp-webhook) tarafından yazılır.
 state.waInbox = []; state.waLoaded = false; state.waAll = false; state.waOptout = {}; state.waDraft = {}; state.waSending = {};
@@ -2151,7 +2179,18 @@ function waReplyBox(k, g){
   }
   const left = w.left >= 1 ? Math.floor(w.left)+' saat' : Math.max(1,Math.round(w.left*60))+' dk';
   const sending = !!(state.waSending && state.waSending[k]);
+  const lastInTxt = ((g.msgs||[]).filter(m => m.direction==='in').slice(0,3).map(m => m.body||'').join(' '));
+  const gl = guessLang(lastInTxt);
+  const curL = g.cust ? custLang(g.cust) : null;
+  let langBar = '';
+  if(g.cust){
+    langBar = `<span style="font-size:12px;background:#eef3f2;border-radius:8px;padding:2px 8px">Müşteri dili: <b>${LANG_SHORT[curL]}</b>${g.cust.msgLang?'':' (ülkeden)'}</span>`;
+    if(gl && gl !== curL) langBar += ` <span style="font-size:12px;color:#7a5200;background:#fff8e6;border-radius:8px;padding:2px 8px">Son mesajı ${LANG_SHORT[gl]} yazılmış → <a href="#" onclick="waSetLang('${k}','${gl}');return false;">dili ${LANG_SHORT[gl]} yap</a></span>`;
+  } else if(gl){
+    langBar = `<span style="font-size:12px;background:#eef3f2;border-radius:8px;padding:2px 8px">Yazılan dil: <b>${LANG_SHORT[gl]}</b></span>`;
+  }
   return `<div style="margin:6px 0 10px">
+    ${langBar?`<div style="margin-bottom:4px">${langBar}</div>`:''}
     <textarea id="wa-r-${k}" rows="2" placeholder="Yanıtınızı yazın (otomatik hattan gider)…" oninput="state.waDraft['${k}']=this.value"
       style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #ccc;border-radius:8px;font:inherit;font-size:14px;resize:vertical" ${sending?'disabled':''}>${esc((state.waDraft&&state.waDraft[k])||'')}</textarea>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px">
@@ -2194,6 +2233,11 @@ async function waSend(k){
     state.waSending[k] = false; render();
   }
 }
+async function waSetLang(k, lang){
+  const c = waCustomerFor(k); if(!c) return;
+  await saveCustomer({ ...c, msgLang: lang });
+  showToast('Mesaj dili: ' + LANG_NAME[lang]);
+}
 async function waMarkRead(phone){
   const ids = (state.waInbox||[]).filter(m => digitsOnly(m.phone)===phone && m.direction==='in' && !m.handled).map(m => m.id);
   if(!ids.length) return;
@@ -2222,7 +2266,7 @@ async function waAddCustomer(phone){
   const ct = (document.getElementById('wa-c-'+phone)||{}).value || '';
   const name = titleCaseTR(nm.trim()), country = titleCaseTR(ct.trim());
   if(!name || !country){ showToast('Ad Soyad (veya Firma) ve Ülke zorunludur'); return; }
-  await saveCustomer({ id: uid(), openingBalance: 0, adSoyad: name, firma: '', country, phone, phone2:'', telegram:'', instagram:'', email:'', companyType:'', contactTitle:'', website:'', address:'', social:'', howMet:'WhatsApp (otomatik hat)', notes:'' });
+  await saveCustomer({ id: uid(), openingBalance: 0, adSoyad: name, firma: '', country, phone, phone2:'', telegram:'', instagram:'', email:'', companyType:'', contactTitle:'', website:'', address:'', social:'', howMet:'WhatsApp (otomatik hat)', msgLang: (guessLang(((state.waInbox||[]).filter(m=>digitsOnly(m.phone)===phone&&m.direction==='in').map(m=>m.body||'').join(' ')))||''), notes:'' });
   state.view = 'wa';
   render();
   showToast('Müşteri eklendi');
@@ -2500,12 +2544,13 @@ function renderDetail(customer){
   ${orderChipsHTML(customer.id) ? `<div style="margin:-4px 0 14px"><span style="color:var(--muted);font-size:12.5px;margin-right:6px">Güncel sipariş durumu:</span>${orderChipsHTML(customer.id)}</div>` : ''}
   ${followBoxHTML(customer)}
   ${quickMsgHTML(customer)}
-  ${(customer.address || customer.social || customer.instagram || customer.howMet || customer.notes || customer.companyType || customer.contactTitle || customer.website || customer.phone2) ? `<div class="extra-info-box">
+  ${(customer.address || customer.social || customer.instagram || customer.howMet || customer.msgLang || customer.notes || customer.companyType || customer.contactTitle || customer.website || customer.phone2) ? `<div class="extra-info-box">
     ${customer.companyType ? `<div class="extra-info-row"><span class="extra-info-label">Şirket Türü</span><span class="extra-info-value">${esc(customer.companyType)}</span></div>` : ''}
     ${customer.contactTitle ? `<div class="extra-info-row"><span class="extra-info-label">Kontak Ünvanı</span><span class="extra-info-value">${esc(customer.contactTitle)}</span></div>` : ''}
     ${customer.phone2 ? `<div class="extra-info-row"><span class="extra-info-label">2. Telefon</span><span class="extra-info-value">${esc(customer.phone2)}</span></div>` : ''}
     ${customer.website ? `<div class="extra-info-row"><span class="extra-info-label">Web Sitesi</span><span class="extra-info-value"><a href="${customer.website.startsWith('http')?attrEsc(customer.website):'https://'+attrEsc(customer.website)}" target="_blank" rel="noopener">${esc(customer.website)}</a></span></div>` : ''}
     ${customer.instagram ? `<div class="extra-info-row"><span class="extra-info-label">Instagram</span><span class="extra-info-value">@${esc(customer.instagram)}</span></div>` : ''}
+    ${customer.msgLang ? `<div class="extra-info-row"><span class="extra-info-label">Mesaj Dili</span><span class="extra-info-value">${esc(LANG_NAME[customer.msgLang]||customer.msgLang)}</span></div>` : ''}
     ${customer.howMet ? `<div class="extra-info-row"><span class="extra-info-label">Nasıl Tanıştık</span><span class="extra-info-value">${esc(customer.howMet)}</span></div>` : ''}
     ${customer.address ? `<div class="extra-info-row"><span class="extra-info-label">Adres</span><span class="extra-info-value">${esc(customer.address)}</span></div>` : ''}
     ${customer.social ? `<div class="extra-info-row"><span class="extra-info-label">Sosyal Medya</span><span class="extra-info-value">${esc(customer.social)}</span></div>` : ''}
@@ -2656,7 +2701,7 @@ function renderCustomerModal(){
           <div class="field-msg">Sisteme geçmeden önceki cari bakiye. Artı (+) = müşteri bize borçlu, eksi (−) = müşteri alacaklı. ${session.role==='admin'?'':'Sadece yönetici değiştirebilir.'}</div>
         </div>
       </div>
-      <details class="extra-fields" ${(initial && (initial.companyType||initial.phone2||initial.contactTitle||initial.website||initial.instagram||initial.howMet||initial.address||initial.social||initial.notes)) ? 'open' : ''}>
+      <details class="extra-fields" ${(initial && (initial.companyType||initial.phone2||initial.contactTitle||initial.website||initial.instagram||initial.howMet||initial.msgLang||initial.address||initial.social||initial.notes)) ? 'open' : ''}>
         <summary>Ek Bilgiler (opsiyonel) — şirket türü, ikinci telefon, adres, notlar ve daha fazlası</summary>
         <div class="extra-fields-body">
           <div class="row2">
@@ -2699,6 +2744,14 @@ function renderCustomerModal(){
             <div class="field">
               <label>Instagram Kullanıcı Adı (opsiyonel)</label>
               <input id="m-instagram" value="${attrEsc(initial?.instagram||'')}" placeholder="Örn. @ayseyilmaz" />
+            </div>
+            <div class="field">
+              <label>Mesaj Dili (WhatsApp)</label>
+              <select id="m-msglang">
+                <option value="" ${!initial?.msgLang?'selected':''}>Otomatik (ülkeye göre)</option>
+                ${['tr','en','ar','ru'].map(l=>`<option value="${l}" ${initial?.msgLang===l?'selected':''}>${LANG_NAME[l]}</option>`).join('')}
+              </select>
+              <div class="field-msg">Müşteriye giden otomatik/şablon mesajların dili. Boş bırakırsanız ülkeden önerilir.</div>
             </div>
             <div class="field">
               <label>Nasıl Tanıştık / Kaynak (opsiyonel)</label>
