@@ -2059,7 +2059,7 @@ setInterval(()=>chatNoteCheck(false), 15000);
 
 // ---------- WhatsApp gelen kutusu (otomatik hat) ----------
 // Mesajlar Supabase'deki wa_inbox tablosuna Edge Function (whatsapp-webhook) tarafından yazılır.
-state.waInbox = []; state.waLoaded = false; state.waAll = false;
+state.waInbox = []; state.waLoaded = false; state.waAll = false; state.waOptout = {}; state.waDraft = {}; state.waSending = {};
 function phoneKey(s){ const d = digitsOnly(s); return d.length >= 10 ? d.slice(-10) : d; }
 function waCustomerFor(phone){
   const k = phoneKey(phone); if(k.length < 7) return null;
@@ -2073,6 +2073,7 @@ async function loadWaInbox(){
     const { data, error } = await sb.from('wa_inbox').select('id,direction,phone,profile_name,msg_type,body,received_at,handled').order('received_at',{ascending:false}).limit(300);
     if(error) throw error;
     state.waInbox = data || []; state.waLoaded = true;
+    try{ const o = await sb.from('wa_optout').select('phone'); if(!o.error){ state.waOptout = {}; (o.data||[]).forEach(r => state.waOptout[r.phone] = true); } }catch(_){}
     if((state.view==='list' || state.view==='wa') && !state.modalMode && !(typeof hasUnsavedInlineFormText_==='function' && hasUnsavedInlineFormText_())){
       const a = document.activeElement;
       if(!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) render();
@@ -2119,6 +2120,7 @@ function renderWa(){
         <div style="font-size:12px;color:var(--muted)">${waTime(g.last)}</div>
       </div>
       <div style="margin:8px 0;display:flex;flex-direction:column;gap:5px">${g.msgs.slice(0, state.waAll?20:g.unread.length||3).reverse().map(m => `<div style="background:${m.direction==='in'?'#f1f5f4':'#e8f3ff'};border-radius:10px;padding:6px 10px;font-size:14px;${m.handled?'opacity:.65':''}">${esc(m.body||'')}<div style="font-size:11px;color:var(--muted);margin-top:2px">${waTime(m.received_at)}${m.direction==='in'?'':' · giden'}</div></div>`).join('')}</div>
+      ${waReplyBox(k, g)}
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">`;
     if(c){
       h += `<button class="btn primary small" onclick="waLog('${k}')">📝 Görüşme kaydı yap</button>`;
@@ -2132,6 +2134,65 @@ function renderWa(){
       </div></div>`;
   });
   return h + '</div>';
+}
+function waWindowInfo(g){
+  const lastIn = (g.msgs||[]).find(m => m.direction==='in'); // msgs yeni → eski
+  if(!lastIn) return {open:false, hours:Infinity};
+  const hrs = (Date.now() - new Date(lastIn.received_at).getTime())/3600000;
+  return {open: hrs <= 24, hours: hrs, left: 24 - hrs};
+}
+function waReplyBox(k, g){
+  if(state.waOptout && state.waOptout[k]){
+    return `<div style="margin:6px 0 8px;padding:8px 10px;border-radius:8px;background:#fff3f3;color:#8a1020;font-size:13px">⛔ Bu numara "DUR" yazdı — mesaj gönderilmez. (Müşteri "BAŞLA" yazarsa tekrar açılır.)</div>`;
+  }
+  const w = waWindowInfo(g);
+  if(!w.open){
+    return `<div style="margin:6px 0 8px;padding:8px 10px;border-radius:8px;background:#fff8e6;color:#7a5200;font-size:13px">🕒 24 saatlik yanıt penceresi kapalı. Bu müşteriye şimdilik yalnızca onaylı şablon mesajı gönderilebilir (şablonlar Meta onayından sonra eklenecek). Ana (534) numaradan yazabilirsiniz.</div>`;
+  }
+  const left = w.left >= 1 ? Math.floor(w.left)+' saat' : Math.max(1,Math.round(w.left*60))+' dk';
+  const sending = !!(state.waSending && state.waSending[k]);
+  return `<div style="margin:6px 0 10px">
+    <textarea id="wa-r-${k}" rows="2" placeholder="Yanıtınızı yazın (otomatik hattan gider)…" oninput="state.waDraft['${k}']=this.value"
+      style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #ccc;border-radius:8px;font:inherit;font-size:14px;resize:vertical" ${sending?'disabled':''}>${esc((state.waDraft&&state.waDraft[k])||'')}</textarea>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px">
+      <button class="btn primary small" onclick="waSend('${k}')" ${sending?'disabled':''}>${sending?'Gönderiliyor…':'➤ Gönder'}</button>
+      ${g.cust?`<label style="font-size:12.5px;color:var(--muted);display:flex;gap:4px;align-items:center"><input type="checkbox" id="wa-lg-${k}" checked> Müşteri geçmişine kaydet</label>`:''}
+      <span style="font-size:12px;color:var(--muted)">Pencere açık · yaklaşık ${left} kaldı</span>
+    </div></div>`;
+}
+async function waSend(k){
+  const ta = document.getElementById('wa-r-'+k);
+  const text = ((ta && ta.value) || (state.waDraft||{})[k] || '').trim();
+  if(!text){ showToast('Mesaj boş'); return; }
+  const sb = window.fsSupabase; if(!sb || !sb.functions){ showToast('Bağlantı yok'); return; }
+  const lgEl = document.getElementById('wa-lg-'+k); const doLog = !!(lgEl && lgEl.checked);
+  state.waSending[k] = true; render();
+  try{
+    const { data, error } = await sb.functions.invoke('wa-send', { body: { to: k, text } });
+    if(error){
+      let msg = 'Gönderilemedi';
+      try{ const j = await error.context.json(); if(j && j.error) msg = j.error; }catch(_){ if(error.message) msg = error.message; }
+      throw new Error(msg);
+    }
+    if(!data || !data.ok) throw new Error((data && data.error) || 'Gönderilemedi');
+    const now = new Date();
+    state.waInbox = [{ id:'local-'+Date.now(), direction:'out', phone:k, profile_name:null, msg_type:'text', body:text, received_at: now.toISOString(), handled:true }, ...state.waInbox];
+    state.waDraft[k] = '';
+    const c = waCustomerFor(k);
+    if(c && doLog){
+      let note = 'Gönderilen mesaj (WhatsApp otomatik hat): ' + text;
+      if(note.length > 600) note = note.slice(0,597) + '…';
+      const contact = {id:uid(), customerId:c.id, date:localISO(now), time:String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0'), channel:'wa_auto', note, createdBy:'WhatsApp (otomatik hat)'};
+      state.contacts = [...state.contacts, contact];
+      saveKey('contact:'+contact.id, contact);
+    }
+    await waMarkRead(k);
+    showToast('Mesaj gönderildi');
+  }catch(e){
+    showToast(String(e.message || e), true); setTimeout(()=>{const t=document.getElementById('toast'); if(t) t.classList.remove('show');}, 7000);
+  }finally{
+    state.waSending[k] = false; render();
+  }
 }
 async function waMarkRead(phone){
   const ids = (state.waInbox||[]).filter(m => digitsOnly(m.phone)===phone && m.direction==='in' && !m.handled).map(m => m.id);
