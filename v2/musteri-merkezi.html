@@ -273,8 +273,8 @@ function daysBetween(a,b){
   return Math.round((d2-d1)/86400000);
 }
 function digitsOnly(s){ return (s||'').replace(/[^0-9]/g,''); }
-function CHANNEL_LABEL(c){ return {whatsapp:'WhatsApp', telegram:'Telegram', email:'E-posta', other:'Diğer/Telefon'}[c] || c; }
-function CHANNEL_CHIP_CLASS(c){ return {whatsapp:'wa', telegram:'tg', email:'em'}[c] || 'other'; }
+function CHANNEL_LABEL(c){ return {whatsapp:'WhatsApp', wa_auto:'WhatsApp (otomatik hat)', telegram:'Telegram', email:'E-posta', other:'Diğer/Telefon'}[c] || c; }
+function CHANNEL_CHIP_CLASS(c){ return {whatsapp:'wa', wa_auto:'wa', telegram:'tg', email:'em'}[c] || 'other'; }
 function displayName(c){ return (c.adSoyad && c.adSoyad.trim()) || (c.firma && c.firma.trim()) || c.name || '(İsimsiz)'; }
 function trUpperFirst(s){
   if(!s) return s;
@@ -938,6 +938,7 @@ async function init(){
   }
   state.loaded = true;
   loadKanalCari(); // Trendyol cari (varsa) — arka planda
+  loadWaInbox(); // WhatsApp gelen kutusu (varsa) — arka planda
   const urlParams = new URLSearchParams(window.location.search);
   const deepLinkId = urlParams.get('customer');
   if(deepLinkId && state.customers.some(c=>c.id===deepLinkId)){
@@ -1756,6 +1757,8 @@ function render(){
     html += `<div class="analiz-page" style="max-width:760px;margin:0 auto;padding:0 16px 60px"><div style="display:flex;align-items:center;justify-content:space-between;margin:6px 0 14px"><h2 style="margin:0">📊 Aylık ve Yıllık Analiz</h2><a class="nav-link" href="musteri-merkezi.html">← Müşteri listesi</a></div>${_b || '<div class="empty"><h3>Henüz analiz edilecek sipariş yok</h3></div>'}</div>`;
   } else if(state.view === 'diag'){
     html += renderDiag();
+  } else if(state.view === 'wa'){
+    html += renderWa();
   } else if(state.view === 'detail'){
     const customer = state.customers.find(c=>c.id===state.selectedId);
     html += customer ? renderDetail(customer) : '<div class="empty"><h3>Müşteri bulunamadı</h3></div>';
@@ -2053,6 +2056,118 @@ document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState=
 window.addEventListener('focus', ()=>setTimeout(()=>chatNoteCheck(false), 600));
 setInterval(()=>chatNoteCheck(false), 15000);
 
+
+// ---------- WhatsApp gelen kutusu (otomatik hat) ----------
+// Mesajlar Supabase'deki wa_inbox tablosuna Edge Function (whatsapp-webhook) tarafından yazılır.
+state.waInbox = []; state.waLoaded = false; state.waAll = false;
+function phoneKey(s){ const d = digitsOnly(s); return d.length >= 10 ? d.slice(-10) : d; }
+function waCustomerFor(phone){
+  const k = phoneKey(phone); if(k.length < 7) return null;
+  return state.customers.find(c => phoneKey(c.phone) === k || phoneKey(c.phone2) === k) || null;
+}
+function waUnread(){ return (state.waInbox||[]).filter(m => m.direction==='in' && !m.handled).length; }
+async function loadWaInbox(){
+  try{
+    const sb = window.fsSupabase;
+    if(!sb || state.blockedForDepocu || !state.loaded) return;
+    const { data, error } = await sb.from('wa_inbox').select('id,direction,phone,profile_name,msg_type,body,received_at,handled').order('received_at',{ascending:false}).limit(300);
+    if(error) throw error;
+    state.waInbox = data || []; state.waLoaded = true;
+    if((state.view==='list' || state.view==='wa') && !state.modalMode && !(typeof hasUnsavedInlineFormText_==='function' && hasUnsavedInlineFormText_())){
+      const a = document.activeElement;
+      if(!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) render();
+    }
+  }catch(e){ /* tablo yoksa veya oturum yoksa sessiz geç */ }
+}
+function waGroups(){
+  const g = {};
+  (state.waInbox||[]).forEach(m => { const k = digitsOnly(m.phone); (g[k] = g[k] || []).push(m); });
+  return Object.keys(g).map(k => {
+    const msgs = g[k]; // yeni → eski
+    const unread = msgs.filter(m => m.direction==='in' && !m.handled);
+    return { phone:k, msgs, unread, cust: waCustomerFor(k), name: (msgs.find(m=>m.profile_name)||{}).profile_name || '', last: msgs[0].received_at };
+  }).sort((a,b) => (b.unread.length>0) - (a.unread.length>0) || String(b.last).localeCompare(String(a.last)));
+}
+function waTime(iso){
+  const d = new Date(iso); if(isNaN(d)) return '';
+  return fmtDate(localISO(d)) + ' ' + String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
+}
+function renderWa(){
+  const groups = waGroups().filter(g => state.waAll || g.unread.length);
+  const total = waGroups().length;
+  let h = `<div style="max-width:860px;margin:0 auto;padding:0 16px 60px">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin:6px 0 6px;gap:8px;flex-wrap:wrap">
+      <h2 style="margin:0">💬 WhatsApp Gelen Kutusu <span style="font-weight:400;font-size:13px;color:var(--muted)">(otomatik hat)</span></h2>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="btn ghost small" onclick="loadWaInbox().then(()=>showToast('Güncellendi'))">↻ Yenile</button>
+        <button class="btn ghost small" onclick="state.waAll=!state.waAll;render()">${state.waAll?'Yalnızca yeni mesajlar':'Tüm yazışmalar ('+total+')'}</button>
+        <button class="btn ghost small" onclick="state.view='list';render()">← Listeye dön</button>
+      </div>
+    </div>
+    <p style="margin:0 0 14px;font-size:12.5px;color:var(--muted)">Müşterilerin sabit hat (otomatik hat) numarasına yazdığı mesajlar burada görünür. Cevap ve pazarlık için ana (534) numaraya geçilir; "Görüşme kaydı yap" mesajı müşteri geçmişine "WhatsApp (otomatik hat)" olarak işler.</p>`;
+  if(!groups.length){
+    h += `<div class="empty"><h3>${state.waLoaded ? (state.waAll ? 'Henüz yazışma yok' : 'Yeni mesaj yok') : 'Yükleniyor…'}</h3></div></div>`;
+    return h;
+  }
+  groups.forEach(g => {
+    const c = g.cust, k = g.phone;
+    const title = c ? `<a href="#" onclick="selectCustomer('${c.id}');return false;" style="font-weight:600;color:var(--ink,#232C2A)">${esc(displayName(c))}${c.country?' - '+esc(c.country):''}</a>`
+                    : `<span style="font-weight:600">Eşleşmeyen numara</span>${g.name?` <span style="color:var(--muted)">(${esc(g.name)})</span>`:''}`;
+    h += `<div style="border:1px solid #ddd;border-radius:12px;padding:12px 14px;margin-bottom:12px;background:#fff">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <div>${title} <span style="color:var(--muted);font-size:12.5px">+${esc(k)}</span>${g.unread.length?` <b style="background:#b00020;color:#fff;border-radius:10px;padding:1px 8px;font-size:11px">${g.unread.length} yeni</b>`:''}</div>
+        <div style="font-size:12px;color:var(--muted)">${waTime(g.last)}</div>
+      </div>
+      <div style="margin:8px 0;display:flex;flex-direction:column;gap:5px">${g.msgs.slice(0, state.waAll?20:g.unread.length||3).reverse().map(m => `<div style="background:${m.direction==='in'?'#f1f5f4':'#e8f3ff'};border-radius:10px;padding:6px 10px;font-size:14px;${m.handled?'opacity:.65':''}">${esc(m.body||'')}<div style="font-size:11px;color:var(--muted);margin-top:2px">${waTime(m.received_at)}${m.direction==='in'?'':' · giden'}</div></div>`).join('')}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">`;
+    if(c){
+      h += `<button class="btn primary small" onclick="waLog('${k}')">📝 Görüşme kaydı yap</button>`;
+    } else {
+      h += `<input id="wa-n-${k}" placeholder="Ad Soyad / Firma" value="${attrEsc(g.name||'')}" style="padding:6px 8px;border:1px solid #ccc;border-radius:8px;font-size:13px;width:170px" />
+        <input id="wa-c-${k}" placeholder="Ülke" style="padding:6px 8px;border:1px solid #ccc;border-radius:8px;font-size:13px;width:110px" />
+        <button class="btn primary small" onclick="waAddCustomer('${k}')">+ Yeni müşteri olarak ekle</button>`;
+    }
+    h += `<a class="btn ghost small" href="https://wa.me/${k}" target="_blank" rel="noopener" style="text-decoration:none">WhatsApp'ta aç (534)</a>
+        ${g.unread.length?`<button class="btn ghost small" onclick="waMarkRead('${k}')">✓ Okundu</button>`:''}
+      </div></div>`;
+  });
+  return h + '</div>';
+}
+async function waMarkRead(phone){
+  const ids = (state.waInbox||[]).filter(m => digitsOnly(m.phone)===phone && m.direction==='in' && !m.handled).map(m => m.id);
+  if(!ids.length) return;
+  state.waInbox.forEach(m => { if(ids.includes(m.id)) m.handled = true; });
+  render();
+  try{ const { error } = await window.fsSupabase.from('wa_inbox').update({handled:true}).in('id', ids); if(error) throw error; }
+  catch(e){ showToast('Okundu işareti kaydedilemedi — tekrar deneyin'); loadWaInbox(); }
+}
+async function waLog(phone){
+  const c = waCustomerFor(phone); if(!c) return;
+  const unread = (state.waInbox||[]).filter(m => digitsOnly(m.phone)===phone && m.direction==='in' && !m.handled).sort((a,b)=>String(a.received_at).localeCompare(String(b.received_at)));
+  const use = unread.length ? unread : (state.waInbox||[]).filter(m => digitsOnly(m.phone)===phone && m.direction==='in').slice(0,1);
+  if(!use.length) return;
+  const d = new Date(use[use.length-1].received_at);
+  let note = 'Gelen mesaj: ' + use.map(m => (m.body||'').trim()).filter(Boolean).join(' | ');
+  if(note.length > 600) note = note.slice(0,597) + '…';
+  const contact = {id:uid(), customerId:c.id, date:localISO(d), time:String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'), channel:'wa_auto', note, createdBy:'WhatsApp (otomatik hat)'};
+  state.contacts = [...state.contacts, contact];
+  render();
+  await saveKey('contact:'+contact.id, contact);
+  await waMarkRead(phone);
+  showToast('Görüşme kaydedildi');
+}
+async function waAddCustomer(phone){
+  const nm = (document.getElementById('wa-n-'+phone)||{}).value || '';
+  const ct = (document.getElementById('wa-c-'+phone)||{}).value || '';
+  const name = titleCaseTR(nm.trim()), country = titleCaseTR(ct.trim());
+  if(!name || !country){ showToast('Ad Soyad (veya Firma) ve Ülke zorunludur'); return; }
+  await saveCustomer({ id: uid(), openingBalance: 0, adSoyad: name, firma: '', country, phone, phone2:'', telegram:'', instagram:'', email:'', companyType:'', contactTitle:'', website:'', address:'', social:'', howMet:'WhatsApp (otomatik hat)', notes:'' });
+  state.view = 'wa';
+  render();
+  showToast('Müşteri eklendi');
+}
+setInterval(() => { if(!document.hidden) loadWaInbox(); }, 60000);
+
 function getFilteredSortedCustomers(){
   const filtered = state.customers.filter(c=>{
     if(state.countryFilter && c.country !== state.countryFilter) return false;
@@ -2198,6 +2313,7 @@ function renderList(){
     </select>
     ${howMets.length ? `<select onchange="state.howMetFilter=this.value;render()" title="Nasıl tanıştık"><option value="">Tanışma: tümü</option>${howMets.map(h=>`<option value="${attrEsc(h)}" ${state.howMetFilter===h?'selected':''}>${esc(h)}</option>`).join('')}</select>` : ''}
     ${(state.orderFilter||state.followFilter||state.howMetFilter) ? `<button class="btn ghost small" onclick="state.orderFilter='';state.followFilter='';state.howMetFilter='';render()">✕ Filtreleri temizle</button>` : ''}
+    <button class="btn ghost small" onclick="state.view='wa';render();loadWaInbox()">💬 WhatsApp Gelen Kutusu${waUnread()?` <b style="background:#b00020;color:#fff;border-radius:10px;padding:1px 7px;font-size:11px;margin-left:4px">${waUnread()}</b>`:''}</button>
     <button class="btn ghost small" onclick="state.view='diag';render()">🔍 Veri Kontrolü</button>
     <select onchange="setSortBy(this.value)">
       <option value="name-asc" ${state.sortBy==='name-asc'?'selected':''}>İsme Göre (A-Z)</option>
