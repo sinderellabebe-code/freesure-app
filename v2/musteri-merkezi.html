@@ -939,6 +939,7 @@ async function init(){
   state.loaded = true;
   loadKanalCari(); // Trendyol cari (varsa) — arka planda
   loadWaInbox(); // WhatsApp gelen kutusu (varsa) — arka planda
+  loadWaQueue(); // günlük gönderim kuyruğu (varsa)
   const urlParams = new URLSearchParams(window.location.search);
   const deepLinkId = urlParams.get('customer');
   if(deepLinkId && state.customers.some(c=>c.id===deepLinkId)){
@@ -1761,6 +1762,8 @@ function render(){
     html += renderDiag();
   } else if(state.view === 'wa'){
     html += renderWa();
+  } else if(state.view === 'waq'){
+    html += renderWaq();
   } else if(state.view === 'detail'){
     const customer = state.customers.find(c=>c.id===state.selectedId);
     html += customer ? renderDetail(customer) : '<div class="empty"><h3>Müşteri bulunamadı</h3></div>';
@@ -2273,6 +2276,245 @@ async function waAddCustomer(phone){
 }
 setInterval(() => { if(!document.hidden) loadWaInbox(); }, 60000);
 
+// ---------- Günlük gönderim (şablon kuyruğu) ----------
+// Akış: aday listesi → siz seçip ONAYLARSINIZ → wa_queue → Edge Function (wa-queue-run) müşterinin yerel saatinde, günlük sınırla gönderir.
+state.waQueue = []; state.waqLoaded = false; state.waqTab = 'first'; state.waqSel = {}; state.waqSelKey = ''; state.waqCap = 20; state.waqCountry = ''; state.waqEdit = {}; state.waqPrev = ''; state.waqBusy = false;
+const WAQ_TPL = {
+  tanisma_katalog: {
+    tr: `Merhaba {{1}}, ben FreeSure'dan Salih Tetik. 0-12 ay bebek ayakkabısı ve patiği üretiyoruz; tasarım ve el yapımı modellerimiz ile özel marka üretimimiz var. Güncel kataloğumuzu size göndermemi ister misiniz?`,
+    en: `Hello {{1}}, this is Salih Tetik from FreeSure. We manufacture baby shoes and booties for 0-12 months, with designer and handmade models and private label production. Would you like me to send you our latest catalog?`,
+    ar: `مرحباً {{1}}، معك صالح تتيك من FreeSure. نحن نصنّع أحذية وجوارب أحذية للأطفال الرضّع من عمر 0 إلى 12 شهراً، بتصاميم مميزة ومنتجات مصنوعة يدوياً، كما نقدّم التصنيع بعلامتك التجارية. هل ترغب في أن أرسل لك أحدث كتالوج لدينا؟`,
+    ru: `Здравствуйте, {{1}}! Это Салих Тетик из FreeSure. Мы производим обувь и пинетки для малышей от 0 до 12 месяцев: авторские модели, ручная работа, производство под вашей торговой маркой. Отправить вам наш актуальный каталог?`
+  },
+  katalog_hatirlatma: {
+    tr: `Merhaba {{1}}, daha önce size ulaşmıştık. Kataloğumuzu incelemek isterseniz memnuniyetle gönderebilirim. İlgilenmiyorsanız bu mesajı yok sayabilirsiniz, tekrar yazmayacağız.`,
+    en: `Hello {{1}}, we reached out to you earlier. If you would like to see our catalog, I would be glad to send it. If you are not interested, simply ignore this message and we will not write again.`,
+    ar: `مرحباً {{1}}، سبق أن تواصلنا معك. إذا رغبت في الاطلاع على كتالوجنا يسعدني إرساله لك. وإن لم تكن مهتماً فيمكنك تجاهل هذه الرسالة ولن نكتب لك مجدداً.`,
+    ru: `Здравствуйте, {{1}}! Мы уже писали вам ранее. Если хотите посмотреть каталог, с радостью его отправлю. Если вам это неинтересно, просто проигнорируйте сообщение — мы больше не будем писать.`
+  }
+};
+const WAQ_TPL_LABEL = { tanisma_katalog: 'İlk tanışma + katalog sorusu', katalog_hatirlatma: 'Tek hatırlatma' };
+const WAQ_ST = { approved:'⏳ Bekliyor', sending:'📤 Gönderiliyor', sent:'✅ Gönderildi', yes:'🟢 Evet dedi', no:'⚪ Hayır dedi', replied:'💬 Yanıt verdi', failed:'❌ Hata', cancelled:'🚫 İptal', optout:'⛔ DUR yazmış' };
+const COUNTRY_TZ = (function(){
+  const m = {};
+  const add = (tz, names) => names.forEach(n => m[COUNTRY_LANG_NORM(n)] = tz);
+  add('Europe/Istanbul', ['Türkiye','Turkiye','Turkey','KKTC']);
+  add('Africa/Cairo', ['Mısır','Misir','Egypt']);
+  add('Asia/Riyadh', ['Suudi Arabistan','Saudi Arabia']);
+  add('Asia/Dubai', ['Birleşik Arap Emirlikleri','BAE','UAE','United Arab Emirates']);
+  add('Asia/Baghdad', ['Irak','Iraq']);
+  add('Asia/Amman', ['Ürdün','Urdun','Jordan']);
+  add('Asia/Beirut', ['Lübnan','Lubnan','Lebanon']);
+  add('Africa/Tripoli', ['Libya']);
+  add('Africa/Casablanca', ['Fas','Morocco']);
+  add('Africa/Algiers', ['Cezayir','Algeria']);
+  add('Africa/Tunis', ['Tunus','Tunisia']);
+  add('Asia/Kuwait', ['Kuveyt','Kuwait']);
+  add('Asia/Qatar', ['Katar','Qatar']);
+  add('Asia/Bahrain', ['Bahreyn','Bahrain']);
+  add('Asia/Muscat', ['Umman','Oman']);
+  add('Europe/Moscow', ['Rusya','Russia']);
+  add('Asia/Almaty', ['Kazakistan','Kazakhstan']);
+  add('Asia/Tashkent', ['Özbekistan','Uzbekistan']);
+  add('Asia/Bishkek', ['Kırgızistan','Kyrgyzstan']);
+  add('Asia/Dushanbe', ['Tacikistan','Tajikistan']);
+  add('Europe/Minsk', ['Belarus','Beyaz Rusya']);
+  add('Europe/Berlin', ['Almanya','Germany']);
+  add('Europe/London', ['Birleşik Krallık','İngiltere','Ingiltere','United Kingdom','UK']);
+  add('Europe/Paris', ['Fransa','France']);
+  return m;
+})();
+function tzFromCountry(c){ return COUNTRY_TZ[COUNTRY_LANG_NORM(c)] || 'Europe/Istanbul'; }
+function waqFirstName(c){
+  const a = (c.adSoyad||'').trim();
+  if(a) return a.split(/\s+/)[0];
+  return (c.firma||c.name||'').trim();
+}
+function waqRender(tpl, lang, name){ const t = (WAQ_TPL[tpl]||{})[lang] || (WAQ_TPL[tpl]||{}).en || ''; return t.replace('{{1}}', name); }
+function waqActive(phone, tpl){ return (state.waQueue||[]).some(q => q.phone===phone && q.template===tpl && !['cancelled','failed','optout'].includes(q.status)); }
+function waqCandidates(tab){
+  const out = [], ex = {noPhone:0, optout:0, queued:0, orders:0, contacted:0, follow:0};
+  if(tab === 'first'){
+    const hasC = new Set((state.contacts||[]).map(x => x.customerId));
+    state.customers.forEach(c => {
+      const ph = digitsOnly(c.phone);
+      if(!c.phone || !String(c.phone).trim().startsWith('+') || ph.length < 10 || ph.length > 15){ ex.noPhone++; return; }
+      if(state.waOptout && state.waOptout[ph]){ ex.optout++; return; }
+      if(waqActive(ph, 'tanisma_katalog')){ ex.queued++; return; }
+      if(ordersFor(c.id).length){ ex.orders++; return; }
+      if(hasC.has(c.id)){ ex.contacted++; return; }
+      if(c.follow){ ex.follow++; return; }
+      out.push({cust:c, phone:ph, template:'tanisma_katalog', lang:null});
+    });
+    out.sort((a,b) => String(a.cust.createdAt||'0000').localeCompare(String(b.cust.createdAt||'0000')));
+  } else {
+    const cut = Date.now() - 7*86400000;
+    (state.waQueue||[]).forEach(q => {
+      if(q.template !== 'tanisma_katalog' || q.status !== 'sent' || !q.sent_at || new Date(q.sent_at).getTime() > cut) return;
+      if(state.waOptout && state.waOptout[q.phone]){ ex.optout++; return; }
+      if(waqActive(q.phone, 'katalog_hatirlatma')){ ex.queued++; return; }
+      const c = state.customers.find(x => x.id === q.customer_id); if(!c) return;
+      out.push({cust:c, phone:q.phone, template:'katalog_hatirlatma', lang:q.lang});
+    });
+    out.sort((a,b) => 0);
+  }
+  return {list: out.filter(r => !state.waqCountry || r.cust.country === state.waqCountry), ex, all: out};
+}
+function waqView(r){
+  const e = state.waqEdit[r.cust.id] || {};
+  const lang = e.lang || r.lang || custLang(r.cust);
+  const name = (e.name !== undefined) ? e.name : waqFirstName(r.cust);
+  return { lang, name, tz: tzFromCountry(r.cust.country) };
+}
+async function loadWaQueue(){
+  try{
+    const sb = window.fsSupabase;
+    if(!sb || state.blockedForDepocu || !state.loaded) return;
+    const { data, error } = await sb.from('wa_queue').select('*').order('created_at',{ascending:false}).limit(1000);
+    if(error) throw error;
+    state.waQueue = data || []; state.waqLoaded = true; state.waqErr = '';
+    await waqLogSent();
+    if(state.view==='waq' && !state.modalMode){
+      const a = document.activeElement;
+      if(!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) render();
+    }
+  }catch(e){ state.waqErr = String(e.message||e); if(state.view==='waq') render(); }
+}
+// Gönderilen şablonu müşteri geçmişine "WhatsApp (otomatik hat)" notu olarak işle (bir kez)
+async function waqLogSent(){
+  const sb = window.fsSupabase;
+  const todo = (state.waQueue||[]).filter(q => !q.logged && ['sent','yes','no','replied'].includes(q.status));
+  for(const q of todo){
+    const { data } = await sb.from('wa_queue').update({logged:true}).eq('id', q.id).eq('logged', false).select('id');
+    q.logged = true;
+    if(!data || !data.length) continue;
+    const c = state.customers.find(x => x.id === q.customer_id); if(!c) continue;
+    const d = new Date(q.sent_at || Date.now());
+    const contact = {id:uid(), customerId:c.id, date:localISO(d), time:String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'), channel:'wa_auto',
+      note:'WhatsApp şablonu gönderildi: '+(WAQ_TPL_LABEL[q.template]||q.template)+' ('+String(q.lang).toUpperCase()+')', createdBy:'WhatsApp (otomatik hat)'};
+    state.contacts = [...state.contacts, contact];
+    await saveKey('contact:'+contact.id, contact);
+  }
+}
+function waqSetTab(t){ state.waqTab = t; state.waqSelKey = ''; state.waqPrev = ''; render(); }
+function waqAutoSelect(force){
+  const key = state.waqTab + '|' + state.waqCountry + '|' + state.waqCap;
+  if(!force && state.waqSelKey === key) return;
+  state.waqSelKey = key; state.waqSel = {};
+  const { list } = waqCandidates(state.waqTab);
+  list.slice(0, Math.max(0, state.waqCap|0)).forEach(r => state.waqSel[r.cust.id] = true);
+}
+function waqToggle(id, on){ state.waqSel[id] = !!on; render(); }
+function waqEditSet(id, k, v){ state.waqEdit[id] = Object.assign({}, state.waqEdit[id]||{}, {[k]: v}); if(k==='lang') render(); }
+async function waqApprove(){
+  if(state.waqBusy) return;
+  const { list } = waqCandidates(state.waqTab);
+  const picked = list.filter(r => state.waqSel[r.cust.id]);
+  if(!picked.length){ showToast('Önce en az bir müşteri seçin'); return; }
+  const rows = [];
+  for(const r of picked){
+    const v = waqView(r);
+    if(!String(v.name||'').trim()){ showToast(displayName(r.cust)+': hitap adı boş'); return; }
+    rows.push({ customer_id:r.cust.id, phone:r.phone, name:String(v.name).trim(), lang:v.lang, tz:v.tz, template:r.template, params:[String(v.name).trim()], approved_by:(session&&session.displayName)||'' , status:'approved' });
+  }
+  if(!confirm(rows.length+' müşteriye "'+(WAQ_TPL_LABEL[picked[0].template])+'" şablonu gönderilsin mi?\n\nGönderim günlük sınırla (varsayılan en çok 20) ve müşterinin yerel saatinde (10:00-17:00) yapılır; kalanlar ertesi günlere kalır. Bekleyenleri "Kuyruk" sekmesinden istediğiniz zaman iptal edebilirsiniz.')) return;
+  state.waqBusy = true; render();
+  const sb = window.fsSupabase; let ok = 0, bad = 0, firstErr = '';
+  for(const row of rows){
+    const { error } = await sb.from('wa_queue').insert(row);
+    if(error){ bad++; if(!firstErr) firstErr = error.message; } else ok++;
+  }
+  state.waqBusy = false; state.waqSelKey = '';
+  await loadWaQueue();
+  showToast(ok+' müşteri kuyruğa alındı'+(bad?(' · '+bad+' eklenemedi: '+firstErr):''), bad>0);
+  if(bad) setTimeout(()=>{const t=document.getElementById('toast'); if(t) t.classList.remove('show');}, 7000);
+  if(ok){ state.waqTab = 'queue'; }
+  render();
+}
+async function waqCancel(id){
+  const q = (state.waQueue||[]).find(x => x.id === id); if(!q || q.status !== 'approved') return;
+  const { data, error } = await window.fsSupabase.from('wa_queue').update({status:'cancelled'}).eq('id', id).eq('status','approved').select('id');
+  if(error){ showToast('İptal edilemedi: '+error.message); return; }
+  await loadWaQueue(); showToast(data && data.length ? 'İptal edildi' : 'Bu mesaj zaten gönderilmeye başlamış');
+}
+async function waqCancelAll(){
+  const n = (state.waQueue||[]).filter(q => q.status==='approved').length;
+  if(!n){ showToast('Bekleyen mesaj yok'); return; }
+  if(!confirm(n+' bekleyen mesaj iptal edilsin mi? (Gönderilmiş olanlar etkilenmez.)')) return;
+  const { error } = await window.fsSupabase.from('wa_queue').update({status:'cancelled'}).eq('status','approved');
+  if(error){ showToast('İptal edilemedi: '+error.message); return; }
+  await loadWaQueue(); showToast('Bekleyenler iptal edildi');
+}
+function renderWaq(){
+  const tab = state.waqTab;
+  const tabBtn = (k, label) => `<button class="btn ${tab===k?'primary':'ghost'} small" onclick="waqSetTab('${k}')">${label}</button>`;
+  const qs = state.waQueue || [];
+  const cnt = s => qs.filter(q => q.status === s).length;
+  let h = `<div style="max-width:980px;margin:0 auto;padding:0 16px 60px">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin:6px 0 6px;gap:8px;flex-wrap:wrap">
+      <h2 style="margin:0">📣 Günlük Gönderim <span style="font-weight:400;font-size:13px;color:var(--muted)">(WhatsApp otomatik hat · şablon)</span></h2>
+      <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn ghost small" onclick="loadWaQueue().then(()=>showToast('Güncellendi'))">↻ Yenile</button><button class="btn ghost small" onclick="state.view='list';render()">← Listeye dön</button></div>
+    </div>
+    <p style="margin:0 0 10px;font-size:12.5px;color:var(--muted)">Hiç iletişim kurulmamış müşterilerden başlayarak, <b>sizin onayınızla</b> onaylı şablon mesajı gönderilir. Mesajlar müşterinin yerel saatinde (10:00-17:00, hafta sonu tatilleri atlanır) ve günlük sınırla, yavaş yavaş gider. Müşteri "Evet" derse katalog ve üç tanışma sorusu otomatik gönderilir; "DUR" yazanlara bir daha mesaj gitmez.</p>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 12px">${tabBtn('first','1) İlk mesaj')}${tabBtn('reminder','2) 7 gün sonra hatırlatma')}${tabBtn('queue','3) Kuyruk ve sonuçlar ('+(cnt('approved')+cnt('sending'))+' bekliyor)')}</div>`;
+  if(state.waqErr){
+    h += `<div style="margin:6px 0 12px;padding:10px 12px;border-radius:8px;background:#fff3f3;color:#8a1020;font-size:13px">Kuyruk tablosu okunamadı: ${esc(state.waqErr)}<br>Supabase'de <b>wa_queue.sql</b> dosyası çalıştırıldı mı? Çalıştırıldıysa sayfayı yenileyip tekrar deneyin.</div>`;
+  }
+  if(tab === 'queue'){
+    h += `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">`;
+    ['approved','sent','yes','no','replied','failed','optout','cancelled'].forEach(s => { if(cnt(s)) h += `<span style="font-size:12.5px;background:#eef3f2;border-radius:10px;padding:3px 10px">${WAQ_ST[s]}: <b>${cnt(s)}</b></span>`; });
+    h += `<button class="btn ghost small" onclick="waqCancelAll()" ${cnt('approved')?'':'disabled'}>🚫 Bekleyenlerin hepsini iptal et</button></div>`;
+    if(!qs.length){ h += `<div class="empty"><h3>${state.waqLoaded?'Kuyrukta kayıt yok':'Yükleniyor…'}</h3></div></div>`; return h; }
+    h += `<div style="border:1px solid #ddd;border-radius:12px;background:#fff;overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#f6f8f7;text-align:left"><th style="padding:8px 10px">Müşteri</th><th>Telefon</th><th>Şablon</th><th>Dil</th><th>Durum</th><th>Zaman</th><th></th></tr></thead><tbody>`;
+    qs.slice(0, 150).forEach(q => {
+      const c = state.customers.find(x => x.id === q.customer_id);
+      const nm = c ? `<a href="#" onclick="selectCustomer('${c.id}');return false;">${esc(displayName(c))}${c.country?' - '+esc(c.country):''}</a>` : esc(q.name||'');
+      h += `<tr style="border-top:1px solid #eee"><td style="padding:7px 10px">${nm}</td><td>+${esc(q.phone)}</td><td>${esc(WAQ_TPL_LABEL[q.template]||q.template)}</td><td>${esc(String(q.lang).toUpperCase())}</td><td>${WAQ_ST[q.status]||esc(q.status)}${q.error?`<div style="color:#8a1020;font-size:11.5px;max-width:260px">${esc(q.error)}</div>`:''}</td><td>${waTime(q.sent_at||q.approved_at)}</td><td>${q.status==='approved'?`<button class="btn ghost small" onclick="waqCancel(${q.id})">İptal</button>`:''}</td></tr>`;
+    });
+    return h + `</tbody></table></div></div>`;
+  }
+  // aday sekmeleri
+  waqAutoSelect(false);
+  const { list, ex, all } = waqCandidates(tab);
+  const countries = [...new Set(all.map(r => r.cust.country).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'tr'));
+  const nSel = list.filter(r => state.waqSel[r.cust.id]).length;
+  h += `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+    <b>${list.length}</b> aday
+    <select onchange="state.waqCountry=this.value;render()"><option value="">Ülke: tümü</option>${countries.map(c=>`<option value="${attrEsc(c)}" ${state.waqCountry===c?'selected':''}>${esc(c)}</option>`).join('')}</select>
+    <label style="font-size:13px">İlk <input type="number" min="1" max="200" value="${state.waqCap}" style="width:60px;padding:4px 6px;border:1px solid #ccc;border-radius:6px" onchange="state.waqCap=Math.max(1,parseInt(this.value)||1);state.waqSelKey='';render()"> müşteriyi seç</label>
+    <button class="btn ghost small" onclick="waqAutoSelect(true);render()">Seçimi yenile</button>
+    <button class="btn ghost small" onclick="state.waqSel={};render()">Hiçbirini seçme</button>
+    <span style="flex:1"></span>
+    <button class="btn primary" onclick="waqApprove()" ${(nSel&&!state.waqBusy)?'':'disabled'}>✔ ${nSel} müşteriyi onayla ve kuyruğa al</button>
+  </div>`;
+  const exBits = [];
+  if(ex.noPhone) exBits.push(ex.noPhone+' müşterinin telefonu uluslararası biçimde (+ ile) değil');
+  if(ex.orders) exBits.push(ex.orders+' müşterinin siparişi var');
+  if(ex.contacted) exBits.push(ex.contacted+' müşteriyle daha önce iletişim kayıtlı');
+  if(ex.follow) exBits.push(ex.follow+' müşteri katalog/fiyat takibinde');
+  if(ex.queued) exBits.push(ex.queued+' müşteri zaten kuyrukta');
+  if(ex.optout) exBits.push(ex.optout+' müşteri DUR yazmış');
+  if(tab==='first' && exBits.length) h += `<div style="font-size:12px;color:var(--muted);margin-bottom:8px">Listeye alınmayanlar: ${exBits.join(' · ')}.</div>`;
+  if(tab==='reminder') h += `<div style="font-size:12px;color:var(--muted);margin-bottom:8px">İlk mesajı gönderilip 7 gündür cevap vermeyen müşteriler. Bu <b>tek</b> hatırlatmadır; cevap yine gelmezse sistem bir daha yazmaz.</div>`;
+  if(!list.length){ h += `<div class="empty"><h3>${state.waqLoaded?'Aday müşteri yok':'Yükleniyor…'}</h3></div></div>`; return h; }
+  h += `<div style="border:1px solid #ddd;border-radius:12px;background:#fff;overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#f6f8f7;text-align:left"><th style="padding:8px 10px;width:34px"></th><th>Müşteri</th><th>Telefon</th><th>Dil</th><th>Hitap adı</th><th>Saat dilimi</th><th></th></tr></thead><tbody>`;
+  list.slice(0, 200).forEach(r => {
+    const v = waqView(r), c = r.cust;
+    h += `<tr style="border-top:1px solid #eee"><td style="padding:7px 10px"><input type="checkbox" ${state.waqSel[c.id]?'checked':''} onchange="waqToggle('${c.id}',this.checked)"></td>
+      <td><a href="#" onclick="selectCustomer('${c.id}');return false;">${esc(displayName(c))}${c.country?' - '+esc(c.country):''}</a></td>
+      <td>+${esc(r.phone)}</td>
+      <td><select onchange="waqEditSet('${c.id}','lang',this.value)">${['tr','en','ar','ru'].map(l=>`<option value="${l}" ${v.lang===l?'selected':''}>${LANG_SHORT[l]}</option>`).join('')}</select></td>
+      <td><input value="${attrEsc(v.name)}" style="width:130px;padding:4px 6px;border:1px solid #ccc;border-radius:6px" oninput="waqEditSet('${c.id}','name',this.value)"></td>
+      <td style="color:var(--muted);font-size:12px">${esc(v.tz.split('/').pop().replace('_',' '))}</td>
+      <td><button class="btn ghost small" onclick="state.waqPrev=state.waqPrev==='${c.id}'?'':'${c.id}';render()">👁 Önizle</button></td></tr>`;
+    if(state.waqPrev === c.id){
+      h += `<tr><td></td><td colspan="6" style="padding:6px 10px 12px"><div style="background:#e8f3ff;border-radius:10px;padding:10px 12px;font-size:14px;line-height:1.5;max-width:640px;${v.lang==='ar'?'direction:rtl;text-align:right;':''}">${esc(waqRender(r.template, v.lang, v.name||'…'))}</div><div style="font-size:11.5px;color:var(--muted);margin-top:4px">Şablon: ${esc(r.template)} · butonlar: Evet / Hayır · alt bilgi: DUR/STOP</div></td></tr>`;
+    }
+  });
+  return h + `</tbody></table></div>${list.length>200?`<div style="font-size:12px;color:var(--muted);margin-top:6px">İlk 200 aday gösteriliyor.</div>`:''}</div>`;
+}
+setInterval(() => { if(!document.hidden && state.view==='waq') loadWaQueue(); }, 60000);
+
 function getFilteredSortedCustomers(){
   const filtered = state.customers.filter(c=>{
     if(state.countryFilter && c.country !== state.countryFilter) return false;
@@ -2419,6 +2661,7 @@ function renderList(){
     ${howMets.length ? `<select onchange="state.howMetFilter=this.value;render()" title="Nasıl tanıştık"><option value="">Tanışma: tümü</option>${howMets.map(h=>`<option value="${attrEsc(h)}" ${state.howMetFilter===h?'selected':''}>${esc(h)}</option>`).join('')}</select>` : ''}
     ${(state.orderFilter||state.followFilter||state.howMetFilter) ? `<button class="btn ghost small" onclick="state.orderFilter='';state.followFilter='';state.howMetFilter='';render()">✕ Filtreleri temizle</button>` : ''}
     <button class="btn ghost small" onclick="state.view='wa';render();loadWaInbox()">💬 WhatsApp Gelen Kutusu${waUnread()?` <b style="background:#b00020;color:#fff;border-radius:10px;padding:1px 7px;font-size:11px;margin-left:4px">${waUnread()}</b>`:''}</button>
+    <button class="btn ghost small" onclick="state.view='waq';state.waqTab='first';state.waqSelKey='';render();loadWaQueue()">📣 Günlük Gönderim</button>
     <button class="btn ghost small" onclick="state.view='diag';render()">🔍 Veri Kontrolü</button>
     <select onchange="setSortBy(this.value)">
       <option value="name-asc" ${state.sortBy==='name-asc'?'selected':''}>İsme Göre (A-Z)</option>
