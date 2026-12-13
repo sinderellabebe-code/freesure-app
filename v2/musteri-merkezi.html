@@ -1524,12 +1524,14 @@ function submitCustomerModal(){
   const instagram = document.getElementById('m-instagram').value.trim().replace('@','');
   const howMet = document.getElementById('m-howmet').value.trim();
   const msgLang = (document.getElementById('m-msglang')||{}).value || '';
+  const hitapAdi = ((document.getElementById('m-hitapadi')||{}).value || '').trim();
+  const hitap = (document.getElementById('m-hitap')||{}).value || '';
   const notes = document.getElementById('m-notes').value.trim();
   if((!adSoyad && !firma) || !country){ showToast('Ad Soyad veya Firma, ve Ülke zorunludur'); return; }
   if(email && !isValidEmail(email)){ showToast('E-posta geçersiz — "@" ve alan adını kontrol edin'); return; }
   const existingId = (state.modalMode && state.modalMode !== 'new') ? state.modalMode.id : null;
   const _obEl = document.getElementById('m-openbal'); const _origC = existingId ? state.customers.find(c=>c.id===existingId) : null; const openingBalance = (session.role==='admin' && _obEl) ? (parseFloat(_obEl.value)||0) : ((_origC && _origC.openingBalance) || 0);
-  saveCustomer({ id: existingId || uid(), openingBalance, adSoyad, firma, country, phone, phone2, telegram, instagram, email, companyType, contactTitle, website, address, social, howMet, msgLang, notes });
+  saveCustomer({ id: existingId || uid(), openingBalance, adSoyad, firma, country, phone, phone2, telegram, instagram, email, companyType, contactTitle, website, address, social, howMet, msgLang, hitapAdi, hitap, notes });
 }
 
 // ---------- bulk import ----------
@@ -1924,12 +1926,18 @@ const FS_TPLS = {
   tesekkur: {label:'Teşekkür / tanışma sonrası', tr:(n)=>`Merhaba ${n}, bizi ziyaret ettiğiniz ve tanıştığımız için teşekkür ederim. FreeSure olarak sorularınız için her zaman buradayım.`, en:(n)=>`Hello ${n}, thank you for visiting us and for getting to know FreeSure. I am always here for any questions.`}
 };
 function fsDefaultLang(c){ const k=(c.country||'').toLowerCase(); return (k.indexOf('türk')>=0||k.indexOf('turk')>=0) ? 'tr' : 'en'; }
-function fsMsgFirstName(c){ const n=(c.adSoyad||'').trim().split(/\s+/)[0] || (c.firma||'').trim() || ''; return n; }
+function fsMsgFirstName(c, lang){
+  lang = lang || fsDefaultLang(c);
+  const ad = (c.hitapAdi||'').trim(), fr = (c.firma||'').trim();
+  if(ad) return lang==='tr' ? (ad + (c.hitap ? ' ' + c.hitap : '')) : ad;
+  if(fr) return lang==='tr' ? (fr + ' yetkilisi') : (fr + ' team');
+  return lang==='tr' ? 'değerli iş ortağımız' : 'valued partner';
+}
 function fsMsgText(c){
   const lang = state.msgLang || fsDefaultLang(c);
   const fi = followInfo(c);
   const tpl = state.msgTpl || (fi && (fi.st==='due') ? 'takip' : (fi && !fi.f.sentAt ? (fi.f.katalog ? 'katalog' : 'fiyat') : 'katalog'));
-  const T = FS_TPLS[tpl]; return {lang, tpl, text: T[lang](fsMsgFirstName(c) || (lang==='tr'?'':'')) };
+  const T = FS_TPLS[tpl]; return {lang, tpl, text: T[lang](fsMsgFirstName(c, lang)) };
 }
 function quickMsgHTML(c){
   const m = fsMsgText(c);
@@ -2787,12 +2795,13 @@ function renderDetail(customer){
   ${orderChipsHTML(customer.id) ? `<div style="margin:-4px 0 14px"><span style="color:var(--muted);font-size:12.5px;margin-right:6px">Güncel sipariş durumu:</span>${orderChipsHTML(customer.id)}</div>` : ''}
   ${followBoxHTML(customer)}
   ${quickMsgHTML(customer)}
-  ${(customer.address || customer.social || customer.instagram || customer.howMet || customer.msgLang || customer.notes || customer.companyType || customer.contactTitle || customer.website || customer.phone2) ? `<div class="extra-info-box">
+  ${(customer.address || customer.social || customer.instagram || customer.howMet || customer.msgLang || customer.hitapAdi || customer.notes || customer.companyType || customer.contactTitle || customer.website || customer.phone2) ? `<div class="extra-info-box">
     ${customer.companyType ? `<div class="extra-info-row"><span class="extra-info-label">Şirket Türü</span><span class="extra-info-value">${esc(customer.companyType)}</span></div>` : ''}
     ${customer.contactTitle ? `<div class="extra-info-row"><span class="extra-info-label">Kontak Ünvanı</span><span class="extra-info-value">${esc(customer.contactTitle)}</span></div>` : ''}
     ${customer.phone2 ? `<div class="extra-info-row"><span class="extra-info-label">2. Telefon</span><span class="extra-info-value">${esc(customer.phone2)}</span></div>` : ''}
     ${customer.website ? `<div class="extra-info-row"><span class="extra-info-label">Web Sitesi</span><span class="extra-info-value"><a href="${customer.website.startsWith('http')?attrEsc(customer.website):'https://'+attrEsc(customer.website)}" target="_blank" rel="noopener">${esc(customer.website)}</a></span></div>` : ''}
     ${customer.instagram ? `<div class="extra-info-row"><span class="extra-info-label">Instagram</span><span class="extra-info-value">@${esc(customer.instagram)}</span></div>` : ''}
+    ${customer.hitapAdi ? `<div class="extra-info-row"><span class="extra-info-label">Hitap</span><span class="extra-info-value">${esc(customer.hitapAdi)}${customer.hitap?' '+esc(customer.hitap):''}</span></div>` : ''}
     ${customer.msgLang ? `<div class="extra-info-row"><span class="extra-info-label">Mesaj Dili</span><span class="extra-info-value">${esc(LANG_NAME[customer.msgLang]||customer.msgLang)}</span></div>` : ''}
     ${customer.howMet ? `<div class="extra-info-row"><span class="extra-info-label">Nasıl Tanıştık</span><span class="extra-info-value">${esc(customer.howMet)}</span></div>` : ''}
     ${customer.address ? `<div class="extra-info-row"><span class="extra-info-label">Adres</span><span class="extra-info-value">${esc(customer.address)}</span></div>` : ''}
@@ -2944,7 +2953,7 @@ function renderCustomerModal(){
           <div class="field-msg">Sisteme geçmeden önceki cari bakiye. Artı (+) = müşteri bize borçlu, eksi (−) = müşteri alacaklı. ${session.role==='admin'?'':'Sadece yönetici değiştirebilir.'}</div>
         </div>
       </div>
-      <details class="extra-fields" ${(initial && (initial.companyType||initial.phone2||initial.contactTitle||initial.website||initial.instagram||initial.howMet||initial.msgLang||initial.address||initial.social||initial.notes)) ? 'open' : ''}>
+      <details class="extra-fields" ${(initial && (initial.companyType||initial.phone2||initial.contactTitle||initial.website||initial.instagram||initial.howMet||initial.msgLang||initial.hitapAdi||initial.address||initial.social||initial.notes)) ? 'open' : ''}>
         <summary>Ek Bilgiler (opsiyonel) — şirket türü, ikinci telefon, adres, notlar ve daha fazlası</summary>
         <div class="extra-fields-body">
           <div class="row2">
@@ -2981,6 +2990,22 @@ function renderCustomerModal(){
             <div class="field">
               <label>Web Sitesi (opsiyonel)</label>
               <input id="m-website" value="${attrEsc(initial?.website||'')}" placeholder="Örn. www.firma.com" />
+            </div>
+          </div>
+          <div class="row2">
+            <div class="field">
+              <label>Hitap Adı (mesajda geçen ilk ad)</label>
+              <input id="m-hitapadi" value="${attrEsc(initial?.hitapAdi||'')}" placeholder="Örn. Abdelaty" />
+              <div class="field-msg">Otomatik mesajlar bu adla başlar. Boş bırakırsanız "değerli iş ortağımız" ya da firma yetkilisi denir.</div>
+            </div>
+            <div class="field">
+              <label>Hitap (Bey / Hanım)</label>
+              <select id="m-hitap">
+                <option value="" ${!initial?.hitap?'selected':''}>— (hitapsız, yalnız ilk ad)</option>
+                <option value="Bey" ${initial?.hitap==='Bey'?'selected':''}>Bey</option>
+                <option value="Hanım" ${initial?.hitap==='Hanım'?'selected':''}>Hanım</option>
+              </select>
+              <div class="field-msg">Emin değilseniz boş bırakın; yanlış hitap, hitapsızdan kötüdür.</div>
             </div>
           </div>
           <div class="row2">
