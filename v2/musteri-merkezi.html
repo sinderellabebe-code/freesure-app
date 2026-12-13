@@ -2109,7 +2109,7 @@ async function loadWaInbox(){
   try{
     const sb = window.fsSupabase;
     if(!sb || state.blockedForDepocu || !state.loaded) return;
-    const { data, error } = await sb.from('wa_inbox').select('id,direction,phone,profile_name,msg_type,body,received_at,handled').order('received_at',{ascending:false}).limit(300);
+    const { data, error } = await sb.from('wa_inbox').select('id,direction,phone,profile_name,msg_type,body,received_at,handled,media_path,media_mime').order('received_at',{ascending:false}).limit(300);
     if(error) throw error;
     state.waInbox = data || []; state.waLoaded = true;
     try{ const o = await sb.from('wa_optout').select('phone'); if(!o.error){ state.waOptout = {}; (o.data||[]).forEach(r => state.waOptout[r.phone] = true); } }catch(_){}
@@ -2118,6 +2118,31 @@ async function loadWaInbox(){
       if(!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) render();
     }
   }catch(e){ /* tablo yoksa veya oturum yoksa sessiz geç */ }
+}
+// Gelen dosyalar (resim, sesli mesaj, video, belge): webhook Storage'a kaydeder, burada imzalı bağlantıyla gösterilir
+state.waUrl = {}; state.waUrlBusy = {};
+async function waSignUrl(path){
+  if(state.waUrlBusy[path]) return; state.waUrlBusy[path] = true;
+  try{
+    const sb = window.fsSupabase;
+    const { data, error } = await sb.storage.from('wa-media').createSignedUrl(path, 3600);
+    state.waUrl[path] = (!error && data && data.signedUrl) ? data.signedUrl : '';
+  }catch(e){ state.waUrl[path] = ''; }
+  if(state.view==='wa' && !state.modalMode){ const a = document.activeElement; if(!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) render(); }
+}
+function waMediaHTML(m){
+  if(!m.media_path){
+    const t = m.msg_type||'';
+    return (m.direction==='in' && ['image','audio','video','document','sticker'].includes(t)) ? `<div style="font-size:12px;color:#7a5200;margin-top:3px">📎 ${esc(t)} — dosya kaydedilmemiş (eski mesaj)</div>` : '';
+  }
+  const u = state.waUrl[m.media_path];
+  if(u === undefined){ waSignUrl(m.media_path); return '<div style="font-size:12px;color:var(--muted);margin-top:3px">⏳ Dosya yükleniyor…</div>'; }
+  if(!u) return '<div style="font-size:12px;color:#8a1020;margin-top:3px">Dosya açılamadı</div>';
+  const mt = m.media_mime||'';
+  if(mt.startsWith('image/')) return `<a href="${attrEsc(u)}" target="_blank" rel="noopener"><img src="${attrEsc(u)}" alt="resim" style="max-width:260px;max-height:260px;border-radius:8px;margin-top:4px;display:block" /></a>`;
+  if(mt.startsWith('audio/')) return `<audio controls preload="none" src="${attrEsc(u)}" style="margin-top:4px;max-width:100%"></audio> <a href="${attrEsc(u)}" target="_blank" rel="noopener" style="font-size:12px">indir / aç</a>`;
+  if(mt.startsWith('video/')) return `<video controls preload="none" src="${attrEsc(u)}" style="margin-top:4px;max-width:260px;border-radius:8px"></video>`;
+  return `<a href="${attrEsc(u)}" target="_blank" rel="noopener" style="display:inline-block;margin-top:4px">📄 Dosyayı aç</a>`;
 }
 function waGroups(){
   const g = {};
@@ -2158,7 +2183,7 @@ function renderWa(){
         <div>${title} <span style="color:var(--muted);font-size:12.5px">+${esc(k)}</span>${g.unread.length?` <b style="background:#b00020;color:#fff;border-radius:10px;padding:1px 8px;font-size:11px">${g.unread.length} yeni</b>`:''}</div>
         <div style="font-size:12px;color:var(--muted)">${waTime(g.last)}</div>
       </div>
-      <div style="margin:8px 0;display:flex;flex-direction:column;gap:5px">${g.msgs.slice(0, state.waAll?20:g.unread.length||3).reverse().map(m => `<div style="background:${m.direction==='in'?'#f1f5f4':'#e8f3ff'};border-radius:10px;padding:6px 10px;font-size:14px;${m.handled?'opacity:.65':''}">${esc(m.body||'')}<div style="font-size:11px;color:var(--muted);margin-top:2px">${waTime(m.received_at)}${m.direction==='in'?'':' · giden'}</div></div>`).join('')}</div>
+      <div style="margin:8px 0;display:flex;flex-direction:column;gap:5px">${g.msgs.slice(0, state.waAll?20:g.unread.length||3).reverse().map(m => `<div style="background:${m.direction==='in'?'#f1f5f4':'#e8f3ff'};border-radius:10px;padding:6px 10px;font-size:14px;${m.handled?'opacity:.65':''}">${(m.media_path && /^\[(image|audio|video|document|sticker)\]$/.test(m.body||''))?'':esc(m.body||'')}${waMediaHTML(m)}<div style="font-size:11px;color:var(--muted);margin-top:2px">${waTime(m.received_at)}${m.direction==='in'?'':' · giden'}</div></div>`).join('')}</div>
       ${waReplyBox(k, g)}
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">`;
     if(c){
