@@ -1188,6 +1188,66 @@ async function repairDuplicateCustomerNumbers(){
   showToast(`${toUpdate.length} müşterinin numarası düzeltildi`);
 }
 
+// ---- Hitap önerisi (yeni/boş kayıtlarda otomatik; kullanıcı değiştirirse dokunulmaz) ----
+const HITAP_DICT = {"abdullah":"B","ahmad":"B","amanda":"H","huseyin":"B","daniela":"H","michael":"B","mohamed":"B","murat":"B","nigaz":"H","ayten":"H","tonya":"H","belgato":"B","alaa":"B","dan":"B","habib":"B","romaissa":"H","nasser":"B","rajiv":"B","shagun":"H","akmal":"B","ashraf":"B","shani":"H","nina":"H","zhenya":"H","ralitsa":"H","tzvetan":"B","hoda":"H","reda":"H","tuncay":"B","david":"B","andrea":"H","gasim":"B","said":"B","saleh":"B","les":"B","mon":"H","gladys":"H","betty":"H","archil":"B","rahul":"B","erbil":"B","halil":"B","jawdat":"B","mojtaba":"B","hady":"B","ali":"B","amir":"B","amiri":"B","bijan":"B","hamid":"B","hamed":"B","royal":"B","ehsan":"B","pilar":"H","amal":"H","israel":"B","dror":"B","hussam":"B","leen":"B","manal":"H","mahmoud":"B","hassan":"B","osama":"B","ruba":"H","hilal":"H","sharona":"H","hiba":"H","yasmin":"H","ann":"H","bilge":"H","antonio":"B","alper":"B","margherita":"H","nancy":"H","sara":"H","stephanie":"H","basma":"H","elvira":"H","gulmira":"H","kirgizistan-tashpolotov":"B","naim":"B","abdul":"B","alma":"H","nuhad":"H","don":"B","teo":"B","tilla":"H","aya":"H","hamza":"B","hazar":"B","nabil":"B","tarek":"B","samir":"B","george":"B","lucy":"H","leina":"H","simon":"B","waheed":"B","walid":"B","omar":"B","sohbet":"B","julie":"H","leon":"B","anolrovova":"H","bubina":"H","bahodur":"B","diva":"H","savtalat":"H","babymax_uz":"H","tevfik":"B","kiki":"H","cristina":"H","francesca":"H","vedat":"B","abhazia":"H","aida":"H","aigerim":"H","ruslan":"B","anvarzhon":"B","ayna":"H","maryam":"H","halimat":"H","choupette":"H","cemile":"H","cozy":"H","daria":"H","rena":"H","zuhra":"H","detski":"H","dzera":"H","elzara":"H","elena":"H","fatima":"H","elmine":"H","fotimakhon":"H","hayri":"B","ilona":"H","mega":"H","elmira":"H","larissa":"H","laura":"H","liana":"H","natalia":"H","zarema":"H","mehmet":"B","mia":"H","nikita":"B","marsna":"H","amatula":"H","patimat":"H","olga":"H","yuriy":"B","rusen":"B","emrah":"B","shadi":"B","simba":"H","venera":"H","vitalevna":"H","ihsan":"B","sorena":"H","alexandra":"H","miljana":"H","beba":"H","bilyana":"H","jasna":"H","sasa":"H","slavisha":"H","jelena":"H","noor":"H","amin":"B","one":"H","ammar":"B","fawzy":"B","jamila":"H","khalid":"B","zehra":"H","ramy":"B","salem":"B","sulaiman":"B","tala":"H","yusuf":"B","fahad":"B","bakhrom":"B","wajdi":"B","begench":"B","yana":"H","julia":"H","nataliia":"H","anzhela":"H","eyup":"B","maria":"H","nikos":"B","kostas":"B","serafino":"B","evangelia":"H","emre":"B","bahia":"H","selma":"H","nadide":"H","rami":"B","nargis":"H","ahmet":"B","gokhan":"B","merve":"H","andrei":"B","margina":"H","melih":"B","sharif":"B","rana":"H","melek":"H","esra":"H","agim":"B","nadia":"H","abla":"H","cihat":"B","mahmadodava":"H","mami":"H","mavlyuda":"H","murtaba":"H","munisa":"H","rahmatilla":"H","ayerem":"H","komola":"H","haydarov":"B","ismoil":"B","asolat":"H","gizl":"H","toxir":"B","javlon":"B","rano":"H","oybek":"B","muqadas":"H","dilorom":"H","xamigina":"H","ruxsora":"H","lutfiya":"H","abdurahmon":"B","axad":"B","shukrullo":"B","abdulloh":"B","d.a":"H","adxam":"B","gulshanam":"H","egamberdiyeva":"H","dior":"B","xilola":"H","matluba":"H","mohinur":"H","matkarim":"B","maftuna":"H","zulxumor":"H","gulnoza":"H","maxbuba":"H","gulsanam":"H","abujabborova":"H","muqaddam":"H","shaxnoza":"H","shohida":"H","musima":"H","ozodjon":"B","baxodir":"B","akromov":"B","maloxat":"H","miyassar":"H","kamola":"H","muhabbat":"H","sayyora":"H","robiya":"H","layla":"H","muhammed":"B","mona":"H","youssef":"B","busra":"H","yulie":"H","simona":"H","ruzbay":"B","kamakshi":"H","pankush":"B","sajeer":"B","feyzan":"H","rahman":"B","poly":"H","zhiki":"B","baameur":"B","bedreddine":"H","mahfoud":"B","mr.hicham":"B","seyd":"B","reyhane":"H","farajollah":"B","raneen":"H","shrin":"H","rozan":"H","enas":"B","guzal":"H","alsaleh":"B","muayyad":"B","saud":"B","abudulati":"B","fahed":"B","jaafar":"B","jasie":"H","medhat":"B","rayane":"H","rouwayda":"H","roselee":"B","elsayad":"B","yullia":"H","saidnabikhan":"H","sayid":"B","talha":"B","minkail":"B","yakup":"B","firas":"B","costa":"B","era":"H","pavel":"B","genoveva":"H","katja":"H","timo":"B","adela":"H","kliton":"B","megi":"H","arif":"B","irada":"H","emad":"B","zainab":"H","jassim":"B","marina":"H","laurent":"B","majid":"B","kish":"B","sabrina":"H","donka":"H","petya":"H","narin":"H","rumen":"B","teodora":"H","bilal":"B","brahim":"B","fateh":"B","faysal":"B","ahmed":"B","mustapha":"B","ibrahim":"B","anti":"B","haleema":"H","fadi":"B","tera":"H","maher":"B","enver":"B","alen":"B","luka":"B","shorena":"H","hani":"H","sinan":"B","mansour":"B","masood":"B","alireza":"B","somayeh":"H","hooman":"B","asya":"H","mariam":"H","moti":"B","melhem":"B","shadiy":"B","ghaidaa":"H","sade":"H","saeed":"B","sahar":"H","abeer":"H","fonte":"H","fabio":"B","manuela":"H","katina":"H","roberto":"B","stefano":"B","valerio":"B","haya":"H","ainura":"H","sarmad":"B","sabir":"B","khaled":"B","lina":"H","abdulkadir":"B","netka":"H","stole":"B","kristina":"H","kamal":"B","mart":"B","magali":"H","taha":"B","tarik":"B","mohammad":"B","eliane":"H","gabi":"H","hanin":"H","rania":"H","matilda":"H","roula":"H","rawan":"H","nabiha":"H","nadine":"H","rita":"H","salma":"H","yahya":"B","james":"B","hellen":"H","amr":"B","abdulla":"B","evalina":"H","ina":"H","irina":"H","ludmila":"H","assel":"H","eleonora":"H","jahan":"B","madina":"H","mahsude":"H","meftuna":"H","inesa":"H","odil":"B","zafar":"B","hussein":"B","masoud":"B","adriana":"H","alexandru":"B","alina":"H","mariana":"H","melisa":"H","romano":"B","anna":"H","oksana":"H","insabat":"H","aza":"H","aizhan":"H","elona":"H","amina":"H","arsen":"B","artur":"B","zalina":"H","bariyat":"H","zarifat":"H","timina":"H","zaiina":"H","raziye":"H","dinara":"H","ekaterina":"H","elza":"H","erik":"B","evgenia":"H","toma":"H","hava":"H","jula":"H","juliette":"H","elina":"H","faya":"H","larisa":"H","lidia":"H","diana":"H","medina":"H","tatyana":"H","kamila":"H","alvina":"H","maryem":"H","murad":"B","saida":"H","indier":"H","mardzan":"H","reneta":"H","saniye":"H","maysarat":"H","tanya":"H","tatiana":"H","yuliya":"H","yaser":"B","nursultan":"B","hanan":"H","farrukh":"B","abdulaziz":"B","enis":"B","fathi":"B","bayan":"H","bill":"B","roman":"B","svetlana":"H","swetlana":"H","sait":"B","zakariya":"B","betul":"H","ayman":"B","wisam":"B","dimitra":"H","lena":"H","apostolos":"B","vaso":"B","christina":"H","nour":"B","galina":"H","nargiza":"H","devran":"B","asel":"H","sardar":"B","ber":"B","hikmet":"B","umida":"H","jamshid":"B","nadir":"B","diora":"H","farrux":"B","lily":"H","doniyor":"B","nigora":"H","muzaffar":"B","gulya":"H","anvar":"B","munira":"H","aleksandra":"H","sardor":"B","dilfuza":"H","ulugbek":"B","sarvar":"B","shahnoza":"H","aziz":"B","manzura":"H","malika":"H","dildora":"H","nasiba":"H","aisha":"H","otabek":"B","sanjar":"B","nilufar":"H","haydar":"B","nazim":"B","omer":"B","saif":"B","hafsa":"H","hind":"H","mohamad":"B","ebubekir":"B","hasan":"B","bayram":"B","serif":"B","mostafa":"B","qasim":"B","kassem":"B","amar":"B","lila":"H","abderrahmane":"B","abdelrahman":"B","rachelle":"H","aidana":"H","ayse":"H","fatma":"H","emine":"H","hatice":"H","zeynep":"H","elif":"H","ozlem":"H","sevgi":"H","sevim":"H","serap":"H","seda":"H","sibel":"H","sultan":"H","tulin":"H","yasemin":"H","yeliz":"H","nur":"H","nurten":"H","nilgun":"H","meltem":"H","leyla":"H","gul":"H","gulay":"H","gulsen":"H","hulya":"H","ipek":"H","derya":"H","dilek":"H","ebru":"H","ece":"H","figen":"H","filiz":"H","funda":"H","gamze":"H","gizem":"H","gonca":"H","guler":"H","havva":"H","hacer":"H","hande":"H","ilknur":"H","kader":"H","kadriye":"H","kubra":"H","lale":"H","mahmure":"H","mehtap":"H","melike":"H","meryem":"H","muge":"H","neslihan":"H","nihal":"H","nilay":"H","nilufer":"H","nuray":"H","oya":"H","ozge":"H","pelin":"H","pinar":"H","rabia":"H","reyhan":"H","rukiye":"H","sema":"H","semra":"H","serpil":"H","sevda":"H","sevgul":"H","songul":"H","sumeyye":"H","sule":"H","tuba":"H","tugba":"H","turkan":"H","umran":"H","yagmur":"H","yildiz":"H","zeliha":"H","zubeyde":"H","birgul":"H","aysel":"H","aylin":"H","canan":"H","cansu":"H","damla":"H","dudu":"H","duygu":"H","ela":"H","eylul":"H","feride":"H","firdevs":"H","gokce":"H","handan":"H","isil":"H","kezban":"H","mine":"H","nazli":"H","oznur":"H","perihan":"H","sinem":"H","seyma":"H","mustafa":"B","ismail":"B","osman":"B","salih":"B","suleyman":"B","kemal":"B","kerem":"B","emir":"B","erkan":"B","erdal":"B","erol":"B","serkan":"B","selim":"B","tolga":"B","ugur":"B","volkan":"B","yasin":"B","yilmaz":"B","zafer":"B","fatih":"B","ferhat":"B","hakan":"B","harun":"B","ilker":"B","kadir":"B","kazim":"B","kenan":"B","levent":"B","mahir":"B","mesut":"B","metin":"B","necati":"B","nihat":"B","nuri":"B","oguz":"B","oktay":"B","onur":"B","orhan":"B","ozgur":"B","recep":"B","riza":"B","sabri":"B","sadik":"B","sedat":"B","sefa":"B","sezgin":"B","taner":"B","tayfun":"B","turgut":"B","ufuk":"B","umut":"B","yavuz":"B","yunus":"B","ziya":"B","cem":"B","can":"B","cengiz":"B","cagatay":"B","baris":"B","batuhan":"B","bekir":"B","bulent":"B","burak":"B","caner":"B","dogan":"B","ekrem":"B","enes":"B","engin":"B","eren":"B","erhan":"B","ersin":"B","firat":"B","guven":"B"};
+const HITAP_STOP = new Set('kids kidz baby babys bebe bebek trading trade electronic electronics shop store market moda group ltd limited co company sa llc cep tel katalog musteri fiyat butik boutique butique textile tekstil import export wholesale kargo cargo antik sahibi owner new yeni eski whatsapp wp nolu no'.split(' '));
+function hitapNorm(t){ return String(t||'').toLowerCase().replace(/i̇/g,'i').replace(/ı/g,'i').replace(/ş/g,'s').replace(/ç/g,'c').replace(/ğ/g,'g').replace(/ö/g,'o').replace(/ü/g,'u'); }
+function hitapGuess(adSoyad, country, firma){
+  let s = String(adSoyad||'').replace(/[^\p{L}\p{N}\s.\-()/&'’]/gu,'').trim();
+  s = s.replace(/\b(ms|mrs|miss|mr)\.(?=\p{L})/giu,'$1 ');
+  if(!s) return null;
+  const ctry = hitapNorm(country);
+  const parts = s.split(/\s+-\s+/);
+  while(parts.length>1 && (hitapNorm(parts[parts.length-1])===ctry || ctry.split('/').map(x=>x.trim()).includes(hitapNorm(parts[parts.length-1])))) parts.pop();
+  s = parts.join(' - ').replace(/\([^)]*\)/g,'');
+  const geo = new Set(ctry.split(/[\s/]+/).filter(Boolean));
+  let title = '', tpos = null; const out = []; let removed = false;
+  s.split(/[\s/]+/).filter(Boolean).forEach(t => {
+    const n = hitapNorm(t).replace(/[.\-,]+$/,'');
+    if(['ms','mrs','miss'].includes(n)){ title='Hanım'; tpos=out.length; return; }
+    if(n==='mr'){ title='Bey'; tpos=out.length; return; }
+    if(n==='hanim'){ title='Hanım'; return; } if(n==='bey'){ title='Bey'; return; }
+    if(HITAP_STOP.has(n) || geo.has(n) || /^[\d.\-+]+$/.test(n) || n.length<2 || n==='-'){ if(HITAP_STOP.has(n)) removed = true; return; }
+    out.push(t.replace(/^[.\-,]+|[.\-,]+$/g,''));
+  });
+  if(!out.length) return null;
+  const sur = t => { const n=hitapNorm(t); return n.length>5 && /(ova|eva|ovna|evna|yeva|kyzy|qizi|kizi|ov|ev|yev|ovich|evich|ogli|ugli|uulu|zoda|zade)$/.test(n); };
+  const nonsur = out.filter(t=>!sur(t));
+  let chosen = (out.length>1 && nonsur.length && nonsur.length<out.length) ? nonsur[0] : out[0];
+  if(title && tpos!==null && tpos<out.length) chosen = out[tpos];
+  else if(!HITAP_DICT[hitapNorm(chosen)] && out.length>1){ const k = out.find(t=>HITAP_DICT[hitapNorm(t)]); if(k) chosen = k; }
+  const key = hitapNorm(chosen);
+  let hitap = title || (HITAP_DICT[key]==='B' ? 'Bey' : HITAP_DICT[key]==='H' ? 'Hanım' : '');
+  if(!hitap){
+    const all = out.map(hitapNorm);
+    if(all.some(t=>/(ova|eva|ovna|evna|yeva|kyzy|qizi|kizi)$/.test(t) && t.length>5)) hitap = 'Hanım';
+    else if(all.some(t=>/(ov|ev|yev|ovich|evich|ogli|ugli|uulu|zoda|zade)$/.test(t) && t.length>5)) hitap = 'Bey';
+  }
+  const trC = hitapNorm(country).startsWith('turk') || hitapNorm(country).startsWith('türk');
+  let adi = trC ? chosen : chosen.replace(/ı/g,'i').replace(/İ/g,'I');
+  adi = adi.charAt(0).toUpperCase() + adi.slice(1).toLowerCase();
+  return { adi, hitap, sure: !!(title || HITAP_DICT[key]) && !removed };
+}
+function hitapDirty(){ const e=document.getElementById('m-hitapadi'); if(e) e.dataset.dirty='1'; }
+function hitapPreviewHTML(ad, h, fr){
+  ad=(ad||'').trim(); fr=(fr||'').trim();
+  const tr = ad ? (ad + (h?' '+h:'')) : fr ? (fr+' yetkilisi') : 'değerli iş ortağımız';
+  const en = ad ? ad : fr ? (fr+' team') : 'valued partner';
+  return 'Mesaj başlangıcı: <b>Merhaba ' + esc(tr) + ',</b> · <b>Hello ' + esc(en) + ',</b>' + (ad ? '' : ' <span style="color:#7a5200">(ad girilmediği için genel hitap kullanılır)</span>');
+}
+function hitapPreview(){
+  const el = document.getElementById('m-hitap-prev'); if(!el) return;
+  el.innerHTML = hitapPreviewHTML((document.getElementById('m-hitapadi')||{}).value, (document.getElementById('m-hitap')||{}).value, (document.getElementById('m-firma')||{}).value);
+}
+function hitapSuggest(){
+  const ad = document.getElementById('m-hitapadi'), hs = document.getElementById('m-hitap'), lab = document.getElementById('m-hitap-sug');
+  if(!ad || !hs){ return; }
+  if(!ad.dataset.dirty && !ad.value.trim() && !hs.value){
+    const g = hitapGuess((document.getElementById('m-adsoyad')||{}).value, (document.getElementById('m-country')||{}).value, (document.getElementById('m-firma')||{}).value);
+    if(g && g.adi){ ad.value = g.adi; if(g.hitap) hs.value = g.hitap; if(lab) lab.textContent = g.hitap ? (g.sure ? '(öneri — kontrol edin)' : '(öneri — emin değilim, kontrol edin)') : '(öneri — Bey/Hanım seçin)'; }
+  }
+  hitapPreview();
+}
 // ---------- mutations ----------
 async function saveCustomer(cust){
   const orig = state.customers.find(c=>c.id===cust.id);
@@ -2939,17 +2999,32 @@ function renderCustomerModal(){
       <div class="row2">
         <div class="field">
           <label>Ad Soyad</label>
-          <input id="m-adsoyad" value="${attrEsc(initial?.adSoyad||initial?.name||'')}" placeholder="Örn. Ayşe Yılmaz" onblur="this.value = titleCaseTR(this.value)" />
+          <input id="m-adsoyad" value="${attrEsc(initial?.adSoyad||initial?.name||'')}" placeholder="Örn. Ayşe Yılmaz" onblur="this.value = titleCaseTR(this.value); hitapSuggest()" />
         </div>
         <div class="field">
           <label>Firma</label>
-          <input id="m-firma" value="${attrEsc(initial?.firma||'')}" placeholder="Örn. Yılmaz Tekstil Ltd." onblur="this.value = titleCaseTR(this.value)" />
+          <input id="m-firma" value="${attrEsc(initial?.firma||'')}" placeholder="Örn. Yılmaz Tekstil Ltd." onblur="this.value = titleCaseTR(this.value); hitapSuggest()" />
         </div>
       </div>
       <div class="row2">
         <div class="field">
+          <label>Hitap Adı <span id="m-hitap-sug" style="font-weight:400;color:var(--muted);font-size:12px"></span></label>
+          <input id="m-hitapadi" value="${attrEsc(initial?.hitapAdi||'')}" placeholder="Mesajda geçen ilk ad (Örn. Abdelaty)" oninput="hitapDirty();hitapPreview()" />
+        </div>
+        <div class="field">
+          <label>Hitap</label>
+          <select id="m-hitap" onchange="hitapDirty();hitapPreview()">
+            <option value="" ${!initial?.hitap?'selected':''}>— (hitapsız)</option>
+            <option value="Bey" ${initial?.hitap==='Bey'?'selected':''}>Bey</option>
+            <option value="Hanım" ${initial?.hitap==='Hanım'?'selected':''}>Hanım</option>
+          </select>
+        </div>
+        <div class="field-msg" id="m-hitap-prev" style="grid-column:1/-1;margin-top:-4px">${hitapPreviewHTML(initial?.hitapAdi, initial?.hitap, initial?.firma)}</div>
+      </div>
+      <div class="row2">
+        <div class="field">
           <label>Ülke *</label>
-          <input id="m-country" value="${attrEsc(initial?.country||'')}" placeholder="Örn. Almanya" onblur="this.value = titleCaseTR(this.value)" />
+          <input id="m-country" value="${attrEsc(initial?.country||'')}" placeholder="Örn. Almanya" onblur="this.value = titleCaseTR(this.value); hitapSuggest()" />
         </div>
         <div class="field">
           <label>WhatsApp / Telefon</label>
@@ -2978,7 +3053,7 @@ function renderCustomerModal(){
           <div class="field-msg">Sisteme geçmeden önceki cari bakiye. Artı (+) = müşteri bize borçlu, eksi (−) = müşteri alacaklı. ${session.role==='admin'?'':'Sadece yönetici değiştirebilir.'}</div>
         </div>
       </div>
-      <details class="extra-fields" ${(initial && (initial.companyType||initial.phone2||initial.contactTitle||initial.website||initial.instagram||initial.howMet||initial.msgLang||initial.hitapAdi||initial.address||initial.social||initial.notes)) ? 'open' : ''}>
+      <details class="extra-fields" ${(initial && (initial.companyType||initial.phone2||initial.contactTitle||initial.website||initial.instagram||initial.howMet||initial.msgLang||initial.address||initial.social||initial.notes)) ? 'open' : ''}>
         <summary>Ek Bilgiler (opsiyonel) — şirket türü, ikinci telefon, adres, notlar ve daha fazlası</summary>
         <div class="extra-fields-body">
           <div class="row2">
@@ -3015,22 +3090,6 @@ function renderCustomerModal(){
             <div class="field">
               <label>Web Sitesi (opsiyonel)</label>
               <input id="m-website" value="${attrEsc(initial?.website||'')}" placeholder="Örn. www.firma.com" />
-            </div>
-          </div>
-          <div class="row2">
-            <div class="field">
-              <label>Hitap Adı (mesajda geçen ilk ad)</label>
-              <input id="m-hitapadi" value="${attrEsc(initial?.hitapAdi||'')}" placeholder="Örn. Abdelaty" />
-              <div class="field-msg">Otomatik mesajlar bu adla başlar. Boş bırakırsanız "değerli iş ortağımız" ya da firma yetkilisi denir.</div>
-            </div>
-            <div class="field">
-              <label>Hitap (Bey / Hanım)</label>
-              <select id="m-hitap">
-                <option value="" ${!initial?.hitap?'selected':''}>— (hitapsız, yalnız ilk ad)</option>
-                <option value="Bey" ${initial?.hitap==='Bey'?'selected':''}>Bey</option>
-                <option value="Hanım" ${initial?.hitap==='Hanım'?'selected':''}>Hanım</option>
-              </select>
-              <div class="field-msg">Emin değilseniz boş bırakın; yanlış hitap, hitapsızdan kötüdür.</div>
             </div>
           </div>
           <div class="row2">
