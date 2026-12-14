@@ -2144,7 +2144,8 @@ const COUNTRY_LANG = (function(){
   return m;
 })();
 var COUNTRY_LANG_NORM;
-function langFromCountry(country){ return COUNTRY_LANG[COUNTRY_LANG_NORM(country)] || 'en'; }
+function countryKey(map, country){ const full=COUNTRY_LANG_NORM(country); if(map[full]) return map[full]; const head=COUNTRY_LANG_NORM(String(country||'').split('/')[0]); return map[head]; }
+function langFromCountry(country){ return countryKey(COUNTRY_LANG, country) || 'en'; }
 function custLang(c){ return (c && c.msgLang) || langFromCountry(c && c.country); }
 // Yazılan metnin dilini yazı türünden tahmin et (emin değilse null)
 function guessLang(text){
@@ -2475,7 +2476,7 @@ const COUNTRY_TZ = (function(){
   add('Europe/Moscow', ['Rusya / Kazakistan','Rusya/Kazakistan']);
   return m;
 })();
-function tzFromCountry(c){ return COUNTRY_TZ[COUNTRY_LANG_NORM(c)] || 'Europe/Istanbul'; }
+function tzFromCountry(c){ return countryKey(COUNTRY_TZ, c) || 'Europe/Istanbul'; }
 function waqFirstName(c, lang){
   const n = fsMsgFirstName(c, lang);
   if(n === 'valued partner' && lang === 'ar') return 'شريكنا العزيز';
@@ -2510,7 +2511,7 @@ function waqCandidates(tab){
     });
     out.sort((a,b) => 0);
   }
-  const isTR = r => COUNTRY_LANG_NORM(r.cust.country||'') === COUNTRY_LANG_NORM('Türkiye') || ['turkey','turkiye','kktc'].includes(COUNTRY_LANG_NORM(r.cust.country||''));
+  const isTR = r => langFromCountry(r.cust.country||'') === 'tr';
   const list = out.filter(r => state.waqCountry ? r.cust.country === state.waqCountry : !isTR(r));
   ex.trHidden = state.waqCountry ? 0 : (out.length - list.length);
   return {list, ex, all: out};
