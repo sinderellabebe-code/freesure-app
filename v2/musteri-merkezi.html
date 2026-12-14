@@ -2140,7 +2140,7 @@ const COUNTRY_LANG = (function(){
   COUNTRY_LANG_NORM = normCountry;
   add('tr', ['Türkiye','Turkiye','Turkey','KKTC','Kuzey Kıbrıs']);
   add('ar', ['Mısır','Misir','Egypt','Suudi Arabistan','Saudi Arabia','Birleşik Arap Emirlikleri','BAE','UAE','United Arab Emirates','Irak','Iraq','Ürdün','Urdun','Jordan','Lübnan','Lubnan','Lebanon','Libya','Fas','Morocco','Cezayir','Algeria','Tunus','Tunisia','Kuveyt','Kuwait','Katar','Qatar','Bahreyn','Bahrain','Umman','Oman','Yemen','Sudan','Suriye','Syria','Filistin','Palestine']);
-  add('ru', ['Rusya','Russia','Kazakistan','Kazakhstan','Özbekistan','Uzbekistan','Belarus','Beyaz Rusya','Kırgızistan','Kyrgyzstan','Tacikistan','Tajikistan']);
+  add('ru', ['Rusya / Kazakistan','Rusya/Kazakistan','Rusya','Russia','Kazakistan','Kazakhstan','Özbekistan','Uzbekistan','Belarus','Beyaz Rusya','Kırgızistan','Kyrgyzstan','Tacikistan','Tajikistan']);
   return m;
 })();
 var COUNTRY_LANG_NORM;
@@ -2449,10 +2449,39 @@ const COUNTRY_TZ = (function(){
   add('Europe/Berlin', ['Almanya','Germany']);
   add('Europe/London', ['Birleşik Krallık','İngiltere','Ingiltere','United Kingdom','UK']);
   add('Europe/Paris', ['Fransa','France']);
+  add('Europe/Kyiv', ['Ukrayna','Ukraine']);
+  add('Africa/Lagos', ['Nijerya','Nigeria']);
+  add('Europe/Rome', ['İtalya','Italya','Italy']);
+  add('Asia/Colombo', ['Sri Lanka']);
+  add('Europe/Amsterdam', ['Hollanda','Netherlands']);
+  add('Europe/Brussels', ['Belçika','Belcika','Belgium']);
+  add('Europe/Madrid', ['İspanya','Ispanya','Spain']);
+  add('Asia/Tehran', ['İran','Iran']);
+  add('Asia/Jerusalem', ['İsrail','Israel']);
+  add('Asia/Hebron', ['Filistin','Palestine']);
+  add('Europe/Malta', ['Malta']);
+  add('Europe/Athens', ['Yunanistan','Greece']);
+  add('Europe/Sofia', ['Bulgaristan','Bulgaria']);
+  add('Europe/Bucharest', ['Romanya','Romania']);
+  add('Europe/Warsaw', ['Polonya','Poland']);
+  add('Asia/Baku', ['Azerbaycan','Azerbaijan']);
+  add('Asia/Tbilisi', ['Gürcistan','Gurcistan','Georgia']);
+  add('Asia/Yerevan', ['Ermenistan','Armenia']);
+  add('Asia/Damascus', ['Suriye','Syria']);
+  add('Africa/Khartoum', ['Sudan']);
+  add('Asia/Kolkata', ['Hindistan','India']);
+  add('Asia/Karachi', ['Pakistan']);
+  add('America/New_York', ['ABD','Abd','USA','United States','Abd / Kanada','ABD / Kanada','Kanada','Canada']);
+  add('Europe/Moscow', ['Rusya / Kazakistan','Rusya/Kazakistan']);
   return m;
 })();
 function tzFromCountry(c){ return COUNTRY_TZ[COUNTRY_LANG_NORM(c)] || 'Europe/Istanbul'; }
-function waqFirstName(c, lang){ return fsMsgFirstName(c, lang); }
+function waqFirstName(c, lang){
+  const n = fsMsgFirstName(c, lang);
+  if(n === 'valued partner' && lang === 'ar') return 'شريكنا العزيز';
+  if(n === 'valued partner' && lang === 'ru') return 'уважаемый партнёр';
+  return n;
+}
 function waqRender(tpl, lang, name){ const t = (WAQ_TPL[tpl]||{})[lang] || (WAQ_TPL[tpl]||{}).en || ''; return t.replace('{{1}}', name); }
 function waqActive(phone, tpl){ return (state.waQueue||[]).some(q => q.phone===phone && q.template===tpl && !['cancelled','failed','optout'].includes(q.status)); }
 function waqCandidates(tab){
