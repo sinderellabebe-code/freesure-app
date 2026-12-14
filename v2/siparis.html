@@ -1228,8 +1228,18 @@ function setOrderLineQty(groupKey, barcode, value){
   const line = state.orderDraft.lines.find(l=>l.groupKey===groupKey);
   if(!line) return;
   const qty = Math.max(0, parseInt(value,10)||0);
-  line.sizes.forEach(s=>{ s.qty = qty; }); // same qty across all sizes by default; edit any box afterward to override just that one
+  const sz = line.sizes.find(s=>s.barcode===barcode);
+  if(sz) sz.qty = qty; // yalnızca bu bedenin adedi değişir
   refreshOrderTotalsBox(groupKey);
+}
+function fillOrderLineAll(groupKey, value){
+  // "Tümü" kutusu: bu renkteki tüm bedenleri aynı adede ayarlar (sonra tek tek değiştirilebilir).
+  if(value===''||value==null) return;
+  const line = state.orderDraft.lines.find(l=>l.groupKey===groupKey);
+  if(!line) return;
+  const qty = Math.max(0, parseInt(value,10)||0);
+  line.sizes.forEach(s=>{ s.qty = qty; });
+  render();
 }
 function setOrderLinePrice(groupKey, value){
   const line = state.orderDraft.lines.find(l=>l.groupKey===groupKey);
@@ -3207,6 +3217,10 @@ function renderOrderNewView(){
                 <label style="font-size:10px;color:var(--muted);text-transform:none;font-weight:400">${esc(s.sizeLabel)}</label>
                 <input type="number" min="0" value="${s.qty}" style="width:52px;text-align:center;border:1.5px solid var(--line);border-radius:3px;padding:5px" oninput="setOrderLineQty('${attrEsc(l.groupKey)}','${s.barcode}',this.value)" />
               </div>`).join('')}
+              <div style="display:flex;flex-direction:column;align-items:center;gap:3px;margin-left:8px;padding-left:12px;border-left:1px dashed var(--line)">
+                <label style="font-size:10px;color:var(--muted);text-transform:none;font-weight:400" title="Yazıp Enter'a basın: bu renkteki tüm bedenlere aynı adet yazılır">Tümü</label>
+                <input type="number" min="0" placeholder="—" style="width:52px;text-align:center;border:1.5px dashed var(--line);border-radius:3px;padding:5px" onchange="fillOrderLineAll('${attrEsc(l.groupKey)}',this.value)" />
+              </div>
             </div>
             <div style="display:flex;align-items:center;gap:8px">
               <label style="font-size:11px;color:var(--muted)">Birim Fiyat (${curSym(d.customerId)})</label>
