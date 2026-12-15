@@ -1291,7 +1291,7 @@ async function importOrderExcel(inputEl){
         if(!sz){ report.problems.push(`${ref} ${cName}: ${q.eu} numara için sistemde barkod yok (${q.qty} çift eklenmedi) — sistemdeki bedenler: ${line.sizes.map(x=>'"'+x.sizeLabel+'"').join(', ')||'yok'}`); continue; }
         sz.qty = q.qty; report.pairs += q.qty; any = true;
       }
-      if(iPrice>=0 && String(r[iPrice]).trim()!==''){ const pr = parseFlexibleNumberOrder(r[iPrice]); if(pr>0) line.unitPrice = pr; }
+      if(iPrice>=0 && String(r[iPrice]).trim()!==''){ const pr = parseUnitPriceInput(r[iPrice]); if(pr>0) line.unitPrice = pr; }
       if(any){ if(isNew) d.lines.push(line); report.lines++; }
     }
     // İsteğe bağlı "Bilgi" sayfası: İndirim % ve Not
@@ -1382,10 +1382,19 @@ function fillOrderLineAll(groupKey, value){
   line.sizes.forEach(s=>{ s.qty = qty; });
   render();
 }
+// Birim fiyat: virgülden sonra istenen kadar hane yazılabilir (8,245 / 8,25197). 1–2 haneli tam sayı kısmı + virgül = ondalık;
+// binlik ayraçlı biçimler (1.234,56 / 1,234.56) genel çözümleyiciye bırakılır.
+function parseUnitPriceInput(str){
+  const t = String(str==null?'':str).trim().replace(/[$₺€£\s]/g,'');
+  if(/^\d{1,3},\d+$/.test(t)) return parseFloat(t.replace(',', '.')) || 0;
+  if(/^\d{1,3}(\.\d{3})+,\d+$/.test(t)) return parseFloat(t.replace(/\./g,'').replace(',', '.')) || 0;
+  if(/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(t)) return parseFloat(t.replace(/,/g,'')) || 0;
+  return parseFlexibleNumberOrder(t);
+}
 function setOrderLinePrice(groupKey, value){
   const line = state.orderDraft.lines.find(l=>l.groupKey===groupKey);
   if(!line) return;
-  line.unitPrice = Math.max(0, parseFlexibleNumberOrder(value));
+  line.unitPrice = Math.max(0, parseUnitPriceInput(value));
   refreshOrderTotalsBox(groupKey);
 }
 function parseFlexibleNumberOrder(str){
