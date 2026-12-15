@@ -2498,7 +2498,7 @@ function waqCandidates(tab){
   if(tab === 'first'){
     const hasC = new Set((state.contacts||[]).map(x => x.customerId));
     state.customers.forEach(c => {
-      const ph = digitsOnly(c.phone);
+      const ph = digitsOnly(c.phone).replace(/^0+/,''); // "+00998…" kayıtlarında baştaki sıfırlar atılır
       if(!c.phone || !String(c.phone).trim().startsWith('+') || ph.length < 10 || ph.length > 15){ ex.noPhone++; return; }
       if(state.waOptout && state.waOptout[ph]){ ex.optout++; return; }
       if(waqActive(ph, 'tanisma_katalog')){ ex.queued++; return; }
