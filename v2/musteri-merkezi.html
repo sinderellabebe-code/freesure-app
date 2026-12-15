@@ -2423,6 +2423,14 @@ Reply STOP anytime to opt out.`,
 const WAQ_READY = { tanisma_katalog: true };
 const WAQ_TPL_LABEL = { tanisma_katalog: 'İlk tanışma + katalog sorusu', katalog_hatirlatma: 'Tek hatırlatma' };
 const WAQ_ST = { approved:'⏳ Bekliyor', sending:'📤 Gönderiliyor', sent:'✅ Gönderildi', yes:'🟢 Evet dedi', no:'⚪ Hayır dedi', replied:'💬 Yanıt verdi', failed:'❌ Hata', cancelled:'🚫 İptal', optout:'⛔ DUR yazmış' };
+// Teslim/okundu durumu: müşteri düğmeye bastıysa ya da yazdıysa mesaj kesin okunmuştur.
+function waqReach(q){
+  if(['yes','no','replied'].includes(q.status) || q.read_at) return 'read';
+  if(q.delivered_at) return 'delivered';
+  if(q.wa_status==='failed' || q.status==='failed') return 'failed';
+  return '';
+}
+const WAQ_REACH = { read:'👁 Okundu', delivered:'✓✓ Teslim edildi', failed:'⚠ İletilemedi' };
 const COUNTRY_TZ = (function(){
   const m = {};
   const add = (tz, names) => names.forEach(n => m[COUNTRY_LANG_NORM(n)] = tz);
@@ -2620,13 +2628,20 @@ function renderWaq(){
   if(tab === 'queue'){
     h += `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">`;
     ['approved','sent','yes','no','replied','failed','optout','cancelled'].forEach(s => { if(cnt(s)) h += `<span style="font-size:12.5px;background:#eef3f2;border-radius:10px;padding:3px 10px">${WAQ_ST[s]}: <b>${cnt(s)}</b></span>`; });
+    const sentQ = qs.filter(q => q.sent_at && !['cancelled','optout'].includes(q.status));
+    const nRead = sentQ.filter(q => waqReach(q)==='read').length;
+    const nDeliv = sentQ.filter(q => ['read','delivered'].includes(waqReach(q))).length;
+    if(sentQ.length){
+      const pc = n => Math.round(100*n/sentQ.length);
+      h += `<span style="font-size:12.5px;background:#eaf6ee;border-radius:10px;padding:3px 10px" title="Teslim/okundu bilgisi bu özelliğin açıldığı andan itibaren kaydedilir">✓✓ Teslim: <b>${nDeliv}</b>/${sentQ.length} (%${pc(nDeliv)})</span><span style="font-size:12.5px;background:#eaf6ee;border-radius:10px;padding:3px 10px">👁 Okundu: <b>${nRead}</b>/${sentQ.length} (%${pc(nRead)})</span>`;
+    }
     h += `<button class="btn ghost small" onclick="waqCancelAll()" ${cnt('approved')?'':'disabled'}>🚫 Bekleyenlerin hepsini iptal et</button></div>`;
     if(!qs.length){ h += `<div class="empty"><h3>${state.waqLoaded?'Kuyrukta kayıt yok':'Yükleniyor…'}</h3></div></div>`; return h; }
-    h += `<div style="border:1px solid #ddd;border-radius:12px;background:#fff;overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#f6f8f7;text-align:left"><th style="padding:8px 10px">Müşteri</th><th>Telefon</th><th>Şablon</th><th>Dil</th><th>Durum</th><th>Zaman</th><th></th></tr></thead><tbody>`;
+    h += `<div style="border:1px solid #ddd;border-radius:12px;background:#fff;overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#f6f8f7;text-align:left"><th style="padding:8px 10px">Müşteri</th><th>Telefon</th><th>Şablon</th><th>Dil</th><th>Durum</th><th>Teslim / Okundu</th><th>Zaman</th><th></th></tr></thead><tbody>`;
     qs.slice(0, 150).forEach(q => {
       const c = state.customers.find(x => x.id === q.customer_id);
       const nm = c ? `<a href="#" onclick="selectCustomer('${c.id}');return false;">${esc(displayName(c))}${c.country?' - '+esc(c.country):''}</a>` : esc(q.name||'');
-      h += `<tr style="border-top:1px solid #eee"><td style="padding:7px 10px">${nm}</td><td>+${esc(q.phone)}</td><td>${esc(WAQ_TPL_LABEL[q.template]||q.template)}</td><td>${esc(String(q.lang).toUpperCase())}</td><td>${WAQ_ST[q.status]||esc(q.status)}${q.error?`<div style="color:#8a1020;font-size:11.5px;max-width:260px">${esc(q.error)}</div>`:''}</td><td>${waTime(q.sent_at||q.approved_at)}</td><td>${q.status==='approved'?`<button class="btn ghost small" onclick="waqCancel(${q.id})">İptal</button>`:''}</td></tr>`;
+      h += `<tr style="border-top:1px solid #eee"><td style="padding:7px 10px">${nm}</td><td>+${esc(q.phone)}</td><td>${esc(WAQ_TPL_LABEL[q.template]||q.template)}</td><td>${esc(String(q.lang).toUpperCase())}</td><td>${WAQ_ST[q.status]||esc(q.status)}${q.error?`<div style="color:#8a1020;font-size:11.5px;max-width:260px">${esc(q.error)}</div>`:''}</td><td style="font-size:12.5px">${(()=>{ const r=waqReach(q); if(!r) return '<span style="color:var(--muted)">—</span>'; const t = r==='read' ? (q.read_at||'') : (r==='delivered' ? q.delivered_at : ''); return WAQ_REACH[r] + (t?`<div style="color:var(--muted);font-size:11.5px">${waTime(t)}</div>`:''); })()}</td><td>${waTime(q.sent_at||q.approved_at)}</td><td>${q.status==='approved'?`<button class="btn ghost small" onclick="waqCancel(${q.id})">İptal</button>`:''}</td></tr>`;
     });
     return h + `</tbody></table></div></div>`;
   }
