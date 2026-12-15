@@ -1281,7 +1281,7 @@ async function importOrderExcel(inputEl){
       let any = false;
       for(const q of qtys){
         const sz = line.sizes.find(x=>sizeEuFromLabel(x.sizeLabel)===q.eu);
-        if(!sz){ report.problems.push(`${ref} ${cName}: ${q.eu} numara için sistemde barkod yok (${q.qty} çift eklenmedi)`); continue; }
+        if(!sz){ report.problems.push(`${ref} ${cName}: ${q.eu} numara için sistemde barkod yok (${q.qty} çift eklenmedi) — sistemdeki bedenler: ${line.sizes.map(x=>'"'+x.sizeLabel+'"').join(', ')||'yok'}`); continue; }
         sz.qty = q.qty; report.pairs += q.qty; any = true;
       }
       if(iPrice>=0 && String(r[iPrice]).trim()!==''){ const pr = parseFlexibleNumberOrder(r[iPrice]); if(pr>0) line.unitPrice = pr; }
