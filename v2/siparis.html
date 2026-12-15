@@ -1137,6 +1137,7 @@ function openNewOrder(){
   state.orderDraft = { id: uid(), customerId: null, lines: [], discountType: null, discountValue: 0, deposit: 0, notes: '' };
   state.orderCustomerSearch = '';
   state.orderProductSearch = '';
+  state.orderImportReport = null;
   state.view = 'orderNew';
   render();
 }
@@ -1183,6 +1184,139 @@ function addOrderColorLine(refNo, colorName){
 function removeOrderColorLine(groupKey){
   state.orderDraft.lines = state.orderDraft.lines.filter(l=>l.groupKey!==groupKey);
   render();
+}
+
+// ---------- Excel'den toplu sipariş yükleme ----------
+// Şablon: Ref | Renk | Birim fiyat ($, boş olabilir) | 15 | 16 | 17 | 18 | ... (beden adetleri)
+// Eşleşen satırlar siparişe eklenir; eşleşmeyenler rapor edilir. Sipariş yine TASLAK olarak kaydedilir.
+function colorKeyLoose(c){ return normColor(c).replace(/[\s.\-_\/]/g,''); }
+function sizeEuFromLabel(label){
+  const t = String(label||'').trim();
+  let m = t.match(/^(?:size\s*)?(\d)$/i); if(m) return 15 + parseInt(m[1],10);      // "1" / "Size 1" → 16
+  m = t.match(/(\d+)\s*[-–]\s*(\d+)/); if(m) return parseInt(m[1],10);              // "19-20 no" → 19
+  m = t.match(/\d+/); if(m){ const n = parseInt(m[0],10); if(n>=15 && n<=40) return n; }
+  return null;
+}
+function makeOrderLine(refNo, colorName){
+  const key = orderGroupKey(refNo, colorName);
+  const product = state.products.find(p=>String(p.refNo).trim().toUpperCase()===String(refNo).trim().toUpperCase());
+  const variant = product ? state.variants.find(v=>v.productId===product.id && normColor(v.colorName)===normColor(colorName)) : null;
+  const sizes = [];
+  if(variant){
+    skusFor(variant.id).forEach(sk=>{
+      sizes.push({barcode:sk.barcode, sizeLabel: sk.customSizeLabel || (SIZES.find(x=>x.code===sk.sizeCode)||{}).short || sk.sizeCode || '', qty:0});
+    });
+  }
+  state.warehouseItems.filter(w=>orderGroupKey(w.refNo, w.colorName)===key).forEach(w=>{
+    if(!sizes.some(x=>x.barcode===w.barcode)) sizes.push({barcode:w.barcode, sizeLabel:w.sizeLabel||'', qty:0});
+  });
+  if(sizes.length===0) return null;
+  sizes.sort(naturalSizeSort);
+  return { groupKey:key, refNo, colorName, image: variant?variant.image:null, unitPrice: product?(Number(product.price)||0):0, sizes };
+}
+function downloadOrderTemplate(){
+  if(!window.XLSX){ showToast('Excel kütüphanesi yüklenemedi — internet bağlantınızı kontrol edin'); return; }
+  const aoa = [
+    ['Ref','Renk','Birim Fiyat','15','16','17','18','19','20'],
+    ['262462','CAMEL',8.9,'',20,20,20,'',''],
+    ['262462','NAVY',8.9,'',20,20,20,'',''],
+    ['231210','PINK','',10,10,25,'','','']
+  ];
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = [{wch:10},{wch:14},{wch:12},{wch:6},{wch:6},{wch:6},{wch:6},{wch:6},{wch:6}];
+  const info = XLSX.utils.aoa_to_sheet([
+    ['İndirim %', 0],
+    ['Not',''],
+    [],
+    ['Açıklama'],
+    ['Sayfa 1 (Siparis): her satır bir ref + renk. 15–20 sütunları EU beden numarası (15 = Size 0, 16 = Size 1, 17 = Size 2, 18 = Size 3, 19 = Size 4, 20 = Size 5).'],
+    ['Birim Fiyat boş bırakılırsa sistemdeki ürün fiyatı kullanılır. Renk adı sistemdeki gibi yazılmalı (CAMEL, NAVY, D.GREY…); boşluk ve nokta farkı sorun olmaz.'],
+    ['Bu sayfadaki İndirim % ve Not alanları isteğe bağlıdır; doluysa siparişe uygulanır.']
+  ]);
+  info['!cols'] = [{wch:14},{wch:90}];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Siparis');
+  XLSX.utils.book_append_sheet(wb, info, 'Bilgi');
+  XLSX.writeFile(wb, 'siparis-yukleme-sablonu.xlsx');
+}
+async function importOrderExcel(inputEl){
+  const f = inputEl && inputEl.files && inputEl.files[0];
+  if(inputEl) inputEl.value = '';
+  if(!f) return;
+  if(!window.XLSX){ showToast('Excel kütüphanesi yüklenemedi — internet bağlantınızı kontrol edin'); return; }
+  const d = state.orderDraft; if(!d) return;
+  try{
+    const wb = XLSX.read(await f.arrayBuffer(), {type:'array'});
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    const rows = XLSX.utils.sheet_to_json(ws, {header:1, defval:'', raw:true});
+    const hIdx = rows.findIndex(r=>r.some(c=>String(c).trim().toLowerCase()==='ref'));
+    if(hIdx<0){ showToast('Başlık satırı bulunamadı (Ref, Renk, beden sütunları)'); return; }
+    const hdr = rows[hIdx].map(c=>String(c).trim());
+    const iRef = hdr.findIndex(h=>h.toLowerCase()==='ref');
+    const iColor = hdr.findIndex(h=>['renk','color','colour'].includes(h.toLowerCase()));
+    const iPrice = hdr.findIndex(h=>/fiyat|price/i.test(h));
+    const sizeCols = [];
+    hdr.forEach((h,i)=>{ const m = h.match(/^(\d{2})\b/); if(m && i!==iRef && i!==iColor && i!==iPrice){ const eu = parseInt(m[1],10); if(eu>=15&&eu<=40) sizeCols.push({i, eu}); } });
+    if(iColor<0 || sizeCols.length===0){ showToast('Renk ve beden (15, 16, 17…) sütunları gerekli'); return; }
+    const report = { file:f.name, lines:0, pairs:0, problems:[], empty:0 };
+    for(const r of rows.slice(hIdx+1)){
+      const ref = String(r[iRef]).trim(), color = String(r[iColor]).trim();
+      if(!ref && !color) continue;
+      const qtys = sizeCols.map(sc=>({eu:sc.eu, qty: Math.max(0, parseInt(String(r[sc.i]).replace(',','.'),10)||0)})).filter(x=>x.qty>0);
+      if(qtys.length===0){ report.empty++; continue; }
+      const rk = ref.toUpperCase();
+      const product = state.products.find(p=>String(p.refNo).trim().toUpperCase()===rk);
+      const names = [...new Set([
+        ...state.warehouseItems.filter(w=>String(w.refNo).trim().toUpperCase()===rk).map(w=>w.colorName),
+        ...(product ? variantsFor(product.id).map(v=>v.colorName) : [])
+      ])];
+      if(names.length===0){ report.problems.push(`${ref} ${color}: bu ref sistemde (Depo/katalog) yok`); continue; }
+      const cName = names.find(n=>normColor(n)===normColor(color)) || names.find(n=>colorKeyLoose(n)===colorKeyLoose(color));
+      if(!cName){ report.problems.push(`${ref}: "${color}" rengi sistemde yok — mevcut renkler: ${names.join(', ')}`); continue; }
+      const key = orderGroupKey(ref, cName);
+      let line = d.lines.find(l=>l.groupKey===key);
+      const isNew = !line;
+      if(!line) line = makeOrderLine(ref, cName);
+      if(!line){ report.problems.push(`${ref} ${cName}: beden/barkod bulunamadı`); continue; }
+      let any = false;
+      for(const q of qtys){
+        const sz = line.sizes.find(x=>sizeEuFromLabel(x.sizeLabel)===q.eu);
+        if(!sz){ report.problems.push(`${ref} ${cName}: ${q.eu} numara için sistemde barkod yok (${q.qty} çift eklenmedi)`); continue; }
+        sz.qty = q.qty; report.pairs += q.qty; any = true;
+      }
+      if(iPrice>=0 && String(r[iPrice]).trim()!==''){ const pr = parseFlexibleNumberOrder(r[iPrice]); if(pr>0) line.unitPrice = pr; }
+      if(any){ if(isNew) d.lines.push(line); report.lines++; }
+    }
+    // İsteğe bağlı "Bilgi" sayfası: İndirim % ve Not
+    const infoWs = wb.Sheets['Bilgi'];
+    if(infoWs){
+      XLSX.utils.sheet_to_json(infoWs, {header:1, defval:''}).forEach(r=>{
+        const k = String(r[0]).trim().toLowerCase();
+        if(k==='indirim %' && Number(r[1])>0){ d.discountType = 'percent'; d.discountValue = Number(r[1]); }
+        if(k==='not' && String(r[1]).trim()){ d.notes = String(r[1]).trim(); }
+      });
+    }
+    state.orderImportReport = report;
+    showToast(`${report.lines} renk satırı, ${report.pairs} çift eklendi` + (report.problems.length?` — ${report.problems.length} sorun var`:''));
+  }catch(e){ showToast('Excel okunamadı: ' + (e&&e.message?e.message:e)); }
+  render();
+}
+function renderOrderImportBox(){
+  const r = state.orderImportReport;
+  const rep = r ? `<div class="extra-info-box" style="margin-top:8px">
+      <div><b>${esc(r.file)}</b>: ${r.lines} renk satırı, ${r.pairs} çift siparişe eklendi${r.empty?` · ${r.empty} boş satır atlandı`:''}.</div>
+      ${r.problems.length ? `<div style="color:var(--danger);margin-top:6px"><b>${r.problems.length} satır eklenemedi:</b><ul style="margin:4px 0 0 18px;padding:0">${r.problems.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>` : '<div style="color:var(--good);margin-top:6px">Tüm satırlar eşleşti ✓</div>'}
+      <button class="btn small ghost" style="margin-top:8px" onclick="state.orderImportReport=null;render()">Raporu kapat</button>
+    </div>` : '';
+  return `<div class="field">
+    <label>Excel'den toplu yükle</label>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <button class="btn ghost small" onclick="downloadOrderTemplate()">⬇ Şablonu indir</button>
+      <label class="btn primary small" style="cursor:pointer;margin:0">⬆ Excel yükle<input type="file" accept=".xlsx,.xls,.csv" style="display:none" onchange="importOrderExcel(this)" /></label>
+    </div>
+    <div class="field-msg">Şablon: Ref · Renk · Birim Fiyat · 15–20 numara adetleri. Eşleşen satırlar siparişe eklenir, eşleşmeyenler burada listelenir. Sipariş yine taslak kaydedilir; kontrol edip siz onaylarsınız.</div>
+    ${rep}
+  </div>`;
 }
 function balanceLabelValue(balance, cid, pdf){
   const M = pdf ? moneyPdf : money;
@@ -1322,6 +1456,7 @@ function editOrderDraft(orderId){
   state.orderDraft = { id: o.id, customerId: o.customerId, lines, discountType: o.discountType, discountValue: o.discountValue, deposit: o.deposit, notes: o.notes||'' };
   state.orderCustomerSearch = '';
   state.orderProductSearch = '';
+  state.orderImportReport = null;
   state.view = 'orderNew';
   render();
 }
@@ -3176,6 +3311,8 @@ function renderOrderNewView(){
       </div>` : ''}
     `}
   </div>
+
+  ${renderOrderImportBox()}
 
   <div class="field">
     <label>Ürün Ekle</label>
