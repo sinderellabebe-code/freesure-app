@@ -3051,16 +3051,7 @@ function render(){
 // ---------- Sipariş görünümleri ----------
 // ---------- Üretim Listesi (aggregated production shortages across all approved orders) ----------
 function renderProductionListView(){
-  const grouped = {};
-  state.orders.filter(o=>o.status==='approved' && o.productionShortages && o.productionShortages.length>0).forEach(o=>{
-    o.productionShortages.forEach(s=>{
-      const key = s.refNo+'::'+s.colorName+'::'+s.sizeLabel;
-      if(!grouped[key]) grouped[key] = {refNo:s.refNo, colorName:s.colorName, sizeLabel:s.sizeLabel, totalShort:0, orders:[]};
-      grouped[key].totalShort += s.shortBy;
-      grouped[key].orders.push(o.orderNo);
-    });
-  });
-  const rows = Object.values(grouped).sort((a,b)=> a.refNo.localeCompare(b.refNo) || a.colorName.localeCompare(b.colorName));
+  const rows = computeProductionListRows();
 
   let out = `<button class="btn ghost small" style="margin-bottom:14px" onclick="state.view='orders';render();">← Siparişlere Dön</button>
   <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:6px">
@@ -3227,7 +3218,7 @@ function renderOrdersListView(){
       <option value="cancelled" ${filter==='cancelled'?'selected':''}>İptal Edildi</option>
       <option value="all" ${filter==='all'?'selected':''}>Tümü</option>
     </select>
-    ${state.orders.some(o=>o.status==='approved' && o.productionShortages && o.productionShortages.length>0) ? `<button class="btn danger-outline small" onclick="state.view='production';render();">⚠ Üretim Listesini Gör</button>` : ''}
+    ${computeProductionListRows().length>0 ? `<button class="btn danger-outline small" onclick="state.view='production';render();">⚠ Üretim Listesini Gör</button>` : ''}
     <button class="btn ghost small" onclick="refreshData()" title="Sipariş durumlarını, stok rezervasyonlarını ve müşteri bilgilerini günceller">↻ Yenile</button>
     <button class="btn danger-outline small" ${selectedCount===0?'disabled':''} onclick="deleteSelectedOrders()">Seçilenleri Sil (${selectedCount})</button>
     <div class="count">${filtered.length} sipariş</div>
@@ -3245,7 +3236,7 @@ function renderOrdersListView(){
       <tbody>
       ${filtered.map(o=>{
         const c = customerById(o.customerId);
-        const hasShortage = o.status==='approved' && o.productionShortages && o.productionShortages.length>0;
+        const hasShortage = orderLiveShortages(o).length>0;
         return `<tr>
           <td><input type="checkbox" ${state.selectedOrderIds.has(o.id)?'checked':''} onchange="toggleOrderSelect('${o.id}')" /></td>
           <td style="font-weight:700;cursor:pointer" onclick="state.selectedOrderId='${o.id}';state.view='orderDetail';render();">${esc(o.orderNo||'')}</td>
@@ -3492,10 +3483,10 @@ function renderOrderDetailView(order){
     </div>
   </div>` : ''}
 
-  ${(order.productionShortages && order.productionShortages.length>0) ? `<div class="bulk-help" style="border-color:var(--danger);background:var(--danger-bg)">
+  ${(orderLiveShortages(order).length>0) ? `<div class="bulk-help" style="border-color:var(--danger);background:var(--danger-bg)">
     <b>⚠ Üretim Gerekiyor</b> — bu siparişte stokta olmayan ürünler var:
     <div style="margin-top:6px">
-      ${order.productionShortages.map(s=>`<div style="padding:3px 0">• ${esc(s.refNo)} ${esc(s.colorName)} ${esc(s.sizeLabel)}: <b>${s.shortBy} adet</b> üretilmeli (istenen ${s.requested}, mevcut ${s.available})</div>`).join('')}
+      ${orderLiveShortages(order).map(s=>`<div style="padding:3px 0">• ${esc(s.refNo)} ${esc(s.colorName)} ${esc(s.sizeLabel)}: <b>${s.shortBy} adet</b> üretilmeli (istenen ${s.requested}, mevcut ${s.available})</div>`).join('')}
     </div>
   </div>` : ''}
 
@@ -3785,17 +3776,46 @@ async function buildOrderProformaPDF(order){
   addPdfFooterToAllPages(doc, pageW, pageH, margin, pdfOrderLabel(order));
   return doc;
 }
-function computeProductionListRows(){
-  const grouped = {};
-  state.orders.filter(o=>o.status==='approved' && o.productionShortages && o.productionShortages.length>0).forEach(o=>{
-    o.productionShortages.forEach(s=>{
-      const key = s.refNo+'::'+s.colorName+'::'+s.sizeLabel;
-      if(!grouped[key]) grouped[key] = {refNo:s.refNo, colorName:s.colorName, sizeLabel:s.sizeLabel, totalShort:0, orders:[]};
-      grouped[key].totalShort += s.shortBy;
-      grouped[key].orders.push(o.orderNo);
+// Tek siparişin CANLI eksik listesi: onaylı siparişlerdeki toplam bekleyen adet ile güncel depo stoğu karşılaştırılır.
+function orderLiveShortages(order){
+  if(!order || order.status!=='approved') return [];
+  const demand = {};
+  state.orders.filter(o=>o.status==='approved').forEach(o=>{
+    (o.lines||[]).forEach(l=>{
+      const rem = (Number(l.qty)||0) - ((o.shippedQuantities && o.shippedQuantities[l.barcode]) || 0);
+      if(rem>0) demand[l.barcode] = (demand[l.barcode]||0) + rem;
     });
   });
-  return Object.values(grouped).sort((a,b)=> a.refNo.localeCompare(b.refNo) || a.colorName.localeCompare(b.colorName));
+  const out = [];
+  (order.lines||[]).forEach(l=>{
+    const rem = (Number(l.qty)||0) - ((order.shippedQuantities && order.shippedQuantities[l.barcode]) || 0);
+    if(rem<=0) return;
+    const stock = stockForBarcode(l.barcode, 0);
+    const totalShort = (demand[l.barcode]||0) - stock;
+    if(totalShort>0) out.push({refNo:l.refNo, colorName:l.colorName, sizeLabel:l.sizeLabel, shortBy:Math.min(rem, totalShort), requested:rem, available:Math.max(0, stock)});
+  });
+  return out;
+}
+function computeProductionListRows(){
+  // CANLI hesap: onaylı siparişlerin henüz sevk edilmemiş adetleri (barkod bazında toplam) ile depodaki GÜNCEL stok karşılaştırılır.
+  // (Eskiden onay anındaki "productionShortages" anlık görüntüsü kullanılıyordu; depoya giriş yapılınca güncellenmiyordu.)
+  const byBc = {};
+  state.orders.filter(o=>o.status==='approved').forEach(o=>{
+    (o.lines||[]).forEach(l=>{
+      const rem = (Number(l.qty)||0) - ((o.shippedQuantities && o.shippedQuantities[l.barcode]) || 0);
+      if(rem<=0) return;
+      const g = byBc[l.barcode] || (byBc[l.barcode] = {refNo:l.refNo, colorName:l.colorName, sizeLabel:l.sizeLabel, demand:0, orders:[]});
+      g.demand += rem;
+      if(!g.orders.includes(o.orderNo)) g.orders.push(o.orderNo);
+    });
+  });
+  const rows = [];
+  Object.keys(byBc).forEach(bc=>{
+    const g = byBc[bc];
+    const short = g.demand - stockForBarcode(bc, 0);
+    if(short>0) rows.push({refNo:g.refNo, colorName:g.colorName, sizeLabel:g.sizeLabel, totalShort:short, orders:g.orders});
+  });
+  return rows.sort((a,b)=> String(a.refNo).localeCompare(String(b.refNo)) || String(a.colorName).localeCompare(String(b.colorName)) || naturalSizeSort({sizeLabel:a.sizeLabel},{sizeLabel:b.sizeLabel}));
 }
 // Üretim listesini model+renk bloklarına toplar (resimli çıktılar için): her blokta bedenler ve toplam.
 function computeProductionListGroups(){
