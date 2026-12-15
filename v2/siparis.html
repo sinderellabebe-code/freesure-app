@@ -1211,6 +1211,13 @@ function makeOrderLine(refNo, colorName){
     if(!sizes.some(x=>x.barcode===w.barcode)) sizes.push({barcode:w.barcode, sizeLabel:w.sizeLabel||'', qty:0});
   });
   if(sizes.length===0) return null;
+  // Katalog SKU'sunun beden etiketi boşsa (aynı barkod depoda etiketli olsa bile) önce depodaki etiketi, yoksa barkoddaki beden rakamını kullan
+  sizes.forEach(x=>{
+    if(String(x.sizeLabel||'').trim()!=='') return;
+    const w = state.warehouseItems.find(w=>w.barcode===x.barcode && String(w.sizeLabel||'').trim()!=='');
+    if(w) x.sizeLabel = w.sizeLabel;
+    else if(/^1288\d{8}\d$/.test(String(x.barcode))) x.sizeLabel = 'Size ' + String(x.barcode)[11];
+  });
   sizes.sort(naturalSizeSort);
   return { groupKey:key, refNo, colorName, image: variant?variant.image:null, unitPrice: product?(Number(product.price)||0):0, sizes };
 }
@@ -1280,7 +1287,7 @@ async function importOrderExcel(inputEl){
       if(!line){ report.problems.push(`${ref} ${cName}: beden/barkod bulunamadı`); continue; }
       let any = false;
       for(const q of qtys){
-        const sz = line.sizes.find(x=>sizeEuFromLabel(x.sizeLabel)===q.eu);
+        const sz = line.sizes.find(x=>sizeEuFromLabel(x.sizeLabel)===q.eu) || line.sizes.find(x=>String(x.sizeLabel||'').trim()==='' && /^1288\d{9}$/.test(String(x.barcode)) && 15+parseInt(String(x.barcode)[11],10)===q.eu);
         if(!sz){ report.problems.push(`${ref} ${cName}: ${q.eu} numara için sistemde barkod yok (${q.qty} çift eklenmedi) — sistemdeki bedenler: ${line.sizes.map(x=>'"'+x.sizeLabel+'"').join(', ')||'yok'}`); continue; }
         sz.qty = q.qty; report.pairs += q.qty; any = true;
       }
