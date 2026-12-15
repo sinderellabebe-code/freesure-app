@@ -4132,7 +4132,8 @@ function renderPackOrderModal(){
               <div style="font-size:11px;margin-top:2px;color:${currentStock<=0?'var(--danger)':'var(--muted)'}">Depoda mevcut stok: <b>${currentStock}</b>${currentStock<=0?' — stok yok!':''}</div>
               ${currentStock<=0 ? `<button class="btn small danger-outline" style="margin-top:4px" onclick="openDepoMoveModalFromPacking('${attrEsc(l.barcode)}','${attrEsc(l.refNo)}','${attrEsc(l.colorName)}','${attrEsc(l.sizeLabel)}')">📥 Önce Depo Girişi Yap</button>` : ''}
             </div>
-            <input type="number" min="0" max="${remaining}" value="${confirmed}" style="width:56px;text-align:center;border:1.5px solid var(--line);border-radius:3px;padding:5px" oninput="setPackQtyManual('${attrEsc(l.barcode)}', this.value)" ${running?'disabled':''} />
+            <input type="number" min="0" max="${remaining}" value="${confirmed}" style="width:56px;text-align:center;border:1.5px solid var(--line);border-radius:3px;padding:5px" onchange="setPackQtyManual('${attrEsc(l.barcode)}', this.value)" ${running?'disabled':''} />
+            <button class="btn small ghost" style="padding:4px 8px" title="Bu kalemin tamamını hazırlandı say" ${running||done?'disabled':''} onclick="setPackQtyManual('${attrEsc(l.barcode)}', ${remaining})">Tamamı</button>
             <span style="color:var(--muted);font-size:12px">/ ${remaining}</span>
             ${done ? '<span style="color:var(--good);font-weight:700">✓</span>' : ''}
           </div>`;
