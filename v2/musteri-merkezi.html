@@ -2492,7 +2492,7 @@ function waqFirstName(c, lang){
   return n;
 }
 function waqRender(tpl, lang, name){ const t = (WAQ_TPL[tpl]||{})[lang] || (WAQ_TPL[tpl]||{}).en || ''; return t.replace('{{1}}', name); }
-function waqActive(phone, tpl){ return (state.waQueue||[]).some(q => q.phone===phone && q.template===tpl && !['cancelled','failed','optout'].includes(q.status)); }
+function waqActive(phone, tpl){ return (state.waQueue||[]).some(q => q.phone===phone && q.template===tpl && (!['cancelled','failed','optout'].includes(q.status) || (q.status==='failed' && /^131026/.test(String(q.error||''))))); } // 131026 = numara WhatsApp'ta yok → tekrar aday olmasın
 function waqCandidates(tab){
   const out = [], ex = {noPhone:0, optout:0, queued:0, orders:0, contacted:0, follow:0};
   if(tab === 'first'){
