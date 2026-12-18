@@ -2218,10 +2218,22 @@ function waTime(iso){
   const d = new Date(iso); if(isNaN(d)) return '';
   return fmtDate(localISO(d)) + ' ' + String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
 }
+function waNavHTML(active){
+  const u = waUnread();
+  const b = (k,label,act) => `<button class="btn ${active===k?'primary':'ghost'}" style="border-radius:8px 8px 0 0" onclick="${act}">${label}</button>`;
+  return `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;border-bottom:2px solid var(--line,#ddd);margin:0 0 12px;padding-top:6px">
+    <b style="margin-right:6px">WhatsApp</b>
+    ${b('wa','💬 Gelen Kutusu'+(u?` <span style="background:#b00020;color:#fff;border-radius:10px;padding:1px 7px;font-size:11px;margin-left:4px">${u}</span>`:''),"state.view='wa';render();loadWaInbox()")}
+    ${b('waq','📣 Günlük Gönderim',"state.view='waq';state.waqTab='first';state.waqSelKey='';render();loadWaQueue()")}
+    <span style="flex:1"></span>
+    <button class="btn ghost small" onclick="state.view='list';render()">← Listeye dön</button>
+  </div>`;
+}
 function renderWa(){
   const groups = waGroups().filter(g => state.waAll || g.unread.length);
   const total = waGroups().length;
   let h = `<div style="max-width:860px;margin:0 auto;padding:0 16px 60px">
+    ${waNavHTML('wa')}
     <div style="display:flex;align-items:center;justify-content:space-between;margin:6px 0 6px;gap:8px;flex-wrap:wrap">
       <h2 style="margin:0">💬 WhatsApp Gelen Kutusu <span style="font-weight:400;font-size:13px;color:var(--muted)">(otomatik hat)</span></h2>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
@@ -2617,6 +2629,7 @@ function renderWaq(){
   const qs = state.waQueue || [];
   const cnt = s => qs.filter(q => q.status === s).length;
   let h = `<div style="max-width:980px;margin:0 auto;padding:0 16px 60px">
+    ${waNavHTML('waq')}
     <div style="display:flex;align-items:center;justify-content:space-between;margin:6px 0 6px;gap:8px;flex-wrap:wrap">
       <h2 style="margin:0">📣 Günlük Gönderim <span style="font-weight:400;font-size:13px;color:var(--muted)">(WhatsApp otomatik hat · şablon)</span></h2>
       <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn ghost small" onclick="loadWaQueue().then(()=>showToast('Güncellendi'))">↻ Yenile</button><button class="btn ghost small" onclick="state.view='list';render()">← Listeye dön</button></div>
@@ -2838,8 +2851,7 @@ function renderList(){
     </select>
     ${howMets.length ? `<select onchange="state.howMetFilter=this.value;render()" title="Nasıl tanıştık"><option value="">Tanışma: tümü</option>${howMets.map(h=>`<option value="${attrEsc(h)}" ${state.howMetFilter===h?'selected':''}>${esc(h)}</option>`).join('')}</select>` : ''}
     ${(state.orderFilter||state.followFilter||state.howMetFilter) ? `<button class="btn ghost small" onclick="state.orderFilter='';state.followFilter='';state.howMetFilter='';render()">✕ Filtreleri temizle</button>` : ''}
-    <button class="btn ghost small" onclick="state.view='wa';render();loadWaInbox()">💬 WhatsApp Gelen Kutusu${waUnread()?` <b style="background:#b00020;color:#fff;border-radius:10px;padding:1px 7px;font-size:11px;margin-left:4px">${waUnread()}</b>`:''}</button>
-    <button class="btn ghost small" onclick="state.view='waq';state.waqTab='first';state.waqSelKey='';render();loadWaQueue()">📣 Günlük Gönderim</button>
+    <button class="btn ghost small" onclick="state.view='wa';render();loadWaInbox()">💬 WhatsApp${waUnread()?` <b style="background:#b00020;color:#fff;border-radius:10px;padding:1px 7px;font-size:11px;margin-left:4px">${waUnread()}</b>`:''}</button>
     <button class="btn ghost small" onclick="state.view='diag';render()">🔍 Veri Kontrolü</button>
     <select onchange="setSortBy(this.value)">
       <option value="name-asc" ${state.sortBy==='name-asc'?'selected':''}>İsme Göre (A-Z)</option>
