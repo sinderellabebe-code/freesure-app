@@ -221,11 +221,11 @@ const SIZES = [
   {code:'1', label:'Size 1 (3-6 Ay)', short:'Size 1', eng:'Size 1 (3-6M)', eu:16},
   {code:'2', label:'Size 2 (6-9 Ay)', short:'Size 2', eng:'Size 2 (6-9M)', eu:17},
   {code:'3', label:'Size 3 (9-12 Ay)', short:'Size 3', eng:'Size 3 (9-12M)', eu:18},
-  {code:'4', label:'Size 4 (12-15 Ay)', short:'Size 4', eng:'Size 4 (12-15M)', eu:19},
-  {code:'5', label:'Size 5 (15-18 Ay)', short:'Size 5', eng:'Size 5 (15-18M)', eu:20},
-  {code:'6', label:'Size 6 (18-24 Ay)', short:'Size 6', eng:'Size 6 (18-24M)', eu:21},
-  {code:'7', label:'Size 7 (2-3 Yaş)', short:'Size 7', eng:'Size 7 (2-3Y)', eu:22},
-  {code:'8', label:'Size 8 (3-4 Yaş)', short:'Size 8', eng:'Size 8 (3-4Y)', eu:23}
+  {code:'4', label:'19-20 no', short:'19-20', eng:'19-20 (EU)', eu:19},
+  {code:'5', label:'21-22 no', short:'21-22', eng:'21-22 (EU)', eu:21},
+  {code:'6', label:'23-24 no', short:'23-24', eng:'23-24 (EU)', eu:23},
+  {code:'7', label:'25-26 no', short:'25-26', eng:'25-26 (EU)', eu:25},
+  {code:'8', label:'27-28 no', short:'27-28', eng:'27-28 (EU)', eu:27}
 ];
 const MAX_COLORS_PER_MODEL = 9;
 const MAX_SIZES_PER_COLOR = 9;
@@ -1054,6 +1054,7 @@ async function init(){
   state.loaded = true;
   render();
   fetchKanalDurum().then(ok=>{ if(ok) render(); });
+  loadBedenTakip().then(()=>render());
   fetchIadeler().then(ok=>{ if(ok) render(); });
   startAutoRefresh();
   startDepoLiveClock();
@@ -1079,6 +1080,36 @@ async function fetchKanalDurum(){
     if(data && data.ok && data.kanallar){ state.kanalDurum = data.kanallar; return true; }
   }catch(e){}
   return false;
+}
+// ---- Beden takip kaydı (settings.bedenTakip): Trendyol'da beden yazısı gerçek ürünle uyuşmayan modeller ----
+async function loadBedenTakip(){
+  try{
+    const r = await window.fsSupabase.from('settings').select('value').eq('key','bedenTakip').maybeSingle();
+    let v = r && r.data && r.data.value;
+    if(typeof v === 'string'){ try{ v = JSON.parse(v); }catch(e){ v = null; } }
+    state.bedenTakip = (v && v.modeller) ? v : null;
+  }catch(e){ state.bedenTakip = null; }
+}
+function bedenTakipModel(refNo){
+  const t = state.bedenTakip; if(!t || !t.modeller) return null;
+  return t.modeller[String(refNo||'').trim()] || t.modeller[String(refNo||'').replace(/^0+/,'')] || null;
+}
+function bedenTakipBarkod(bc){ const t = state.bedenTakip; return (t && t.barkodlar && t.barkodlar[String(bc)]) || null; }
+function bedenRozetHTML(it){
+  const m = bedenTakipModel(it.refNo); if(!m) return '';
+  const b = bedenTakipBarkod(it.barcode);
+  const tip = (b ? 'Trendyol\'da '+b.g+' görünüyor, gerçek beden '+b.r+'. ' : '') + (m.durum||'') + (m.talep?' · Talep: '+m.talep:'') + (m.not?' · '+m.not:'');
+  return ' <span title="'+esc(tip)+'" style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;background:#FFF3CD;color:#7a5a00;font-size:10.5px;font-weight:700;white-space:nowrap">⚠ beden kaydı</span>';
+}
+function bedenUyariHTML(line){
+  const m = bedenTakipModel(line.refNo); if(!m) return '';
+  const b = bedenTakipBarkod(line.barcode);
+  if(!b) return '<div style="margin-top:6px;padding:6px 8px;border-radius:6px;background:#FFF3CD;color:#7a5a00;font-size:12px">⚠ <b>Beden kaydı olan model.</b> Trendyol beden yazısı gerçek ürünle uyuşmuyor olabilir; paketlemeden önce kontrol listesine bakın.</div>';
+  if(b.p){
+    const pst = stockForBarcode(b.p, 0);
+    return '<div style="margin-top:6px;padding:6px 8px;border-radius:6px;background:#FFF3CD;color:#7a5a00;font-size:12px;line-height:1.45">⚠ <b>BEDEN KAYDI.</b> Müşteri Trendyol\'da <b>'+esc(b.g)+'</b> görmüş. Bu barkod gerçekte <b>'+esc(b.r)+'</b> numara.<br>Müşterinin istediği bedeni paketleyin: <b>'+esc(b.p)+'</b> (etiket '+esc(b.pe||'')+', stok '+pst+').'+(pst<=0?' <b style="color:#B3261E">Stok yok — göndermeyin, yöneticiye bildirin.</b>':'')+'<br>Stok kaydı: paketlediğiniz barkodu −1, siparişteki barkodu +1 yapın.</div>';
+  }
+  return '<div style="margin-top:6px;padding:6px 8px;border-radius:6px;background:#FDE8E8;color:#8a1020;font-size:12px;line-height:1.45">⛔ <b>BEDEN KAYDI.</b> Müşteri Trendyol\'da <b>'+esc(b.g)+'</b> görmüş ama bu beden depoda tanımlı değil. <b>Göndermeyin</b>, yöneticiye bildirin (üretim veya iptal).</div>';
 }
 function kanalChipsHTML(barcode){
   if(state.kanalDurum===null) return '<span class="depo-td-muted" title="Kanal bilgisi yüklenemedi">·</span>';
@@ -1659,7 +1690,9 @@ async function confirmStockCountUnknown(){
     const diffs = [];
     if(padRef(refNo)!==padRef(dec.refNo)) diffs.push('referans');
     if(dec.colorName && normColor(colorName)!==normColor(dec.colorName)) diffs.push('renk');
-    if(dec.sizeLabel && sizeNumberOnly(sizeLabel)!==dec.size) diffs.push('beden');
+    // Sonradan eklenen 0 (15 no) bedeni barkodda 4 rakamı alır: istisna
+    const bedenIstisna = dec.size==='4' && ['0','15'].indexOf(sizeNumberOnly(sizeLabel))>=0;
+    if(dec.sizeLabel && !bedenIstisna && sizeNumberOnly(sizeLabel)!==dec.size) diffs.push('beden');
     if(diffs.length && !confirm('Bu barkod sisteme göre '+detailRefLabel(dec.refNo, dec.colorName, dec.sizeLabel)+' ürünüdür, ama girdiğiniz '+diffs.join('/')+' farklı.\n\nYanlış etiketle kaydedilirse aynı üründen iki kayıt oluşur. Yine de bu bilgiyle kaydedilsin mi?')) return;
   }
   const knownProduct = state.products.find(p=>padRef(p.refNo)===padRef(refNo));
@@ -1943,6 +1976,8 @@ function variantsFor(productId){ return state.variants.filter(v=>v.productId===p
 function skusFor(variantId){ return state.skus.filter(s=>s.variantId===variantId).sort((a,b)=>a.sizeOrder-b.sizeOrder); }
 function sizeNumberOnly(sizeLabel){
   if(!sizeLabel) return '';
+  const rg = SIZES.find(x=>x.short===String(sizeLabel).replace(/\s*no\s*$/i,'').replace(/\s*[–—]\s*/,'-').replace(/\s*-\s*/,'-').trim());
+  if(rg && /^\d+-\d+$/.test(rg.short)) return rg.code;
   const m = String(sizeLabel).match(/(\d+)\s*$/);
   return m ? m[1] : String(sizeLabel).trim();
 }
@@ -1958,7 +1993,7 @@ function naturalOrderLineSort(a, b){
   return String(a.sizeLabel||'').localeCompare(String(b.sizeLabel||''));
 }
 function detailRefLabel(refNo, colorName, sizeLabel){
-  const parts = [refNo, colorName, sizeNumberOnly(sizeLabel)].filter(p=>p!==undefined && p!==null && String(p).trim()!=='');
+  const parts = [refNo, colorName, /^\d+\s*-\s*\d+/.test(String(sizeLabel||'')) ? String(sizeLabel).replace(/\s*no\s*$/i,'').trim() : sizeNumberOnly(sizeLabel)].filter(p=>p!==undefined && p!==null && String(p).trim()!=='');
   return parts.join(' ').toUpperCase();
 }
 function priceForBarcode(barcode, refNoFallback){
@@ -2640,9 +2675,9 @@ function renderIadeModal(){
     body = `
       <div class="field"><label>İade gelen ürünün barkodunu okutun</label>
         <input id="iade-q" type="text" inputmode="numeric" autocomplete="off" placeholder="Barkod…" value="${attrEsc(state.iadeQ)}" oninput="iadeSetQ(this.value)" /></div>
-      ${list.length ? `<div class="depo-table-wrap"><table class="depo-table" style="min-width:760px"><thead><tr><th>Kanal</th><th>Ürün</th><th>Adet</th><th>Sipariş / İade No</th><th>Neden</th><th></th></tr></thead><tbody>
-        ${list.map(x=>`<tr><td><span class="chip other">${esc(x.kanal)}</span></td><td>${iadeItemLabel(x.barkod)}<div class="depo-td-muted" style="font-size:11px">${esc(x.barkod)}</div></td><td><b>${x.adet}</b></td><td style="font-size:12px">${esc(x.siparis_no||'')}${x.iade_no?'<div class="depo-td-muted" title="'+attrEsc(x.iade_no)+'">'+esc(String(x.iade_no).slice(0,8))+'…</div>':''}<div class="depo-td-muted">${x.kaynak==='manuel'?'elle':'otomatik'} · ${fmt(x.created_at)}</div></td><td style="font-size:12px">${esc(x.neden||'')}</td>
-          <td style="white-space:nowrap"><div style="display:flex;flex-direction:column;gap:6px;align-items:stretch"><button class="btn small" style="background:var(--good);color:#fff;border-color:var(--good)" ${state.iadeBusy?'disabled':''} onclick="iadeAl('${x.id}','saglam')">✓ Sağlam — stoğa al</button><div style="display:flex;gap:6px"><button class="btn small ghost" style="flex:1" ${state.iadeBusy?'disabled':''} onclick="iadeAl('${x.id}','hasarli')">✕ Hasarlı</button>${session.role==='admin'?`<button class="btn small ghost" title="Kaydı iptal et (stoğa eklemeden listeden kaldırır)" onclick="iadeIptal('${x.id}')">🗑 İptal</button>`:''}</div></div></td></tr>`).join('')}
+      ${list.length ? `<div class="depo-table-wrap"><table class="depo-table" style="min-width:520px"><thead><tr><th>Kanal</th><th>Ürün</th><th>Adet</th><th>Sipariş / İade No</th><th>Neden</th><th></th></tr></thead><tbody>
+        ${list.map(x=>`<tr><td><span class="chip other">${esc(x.kanal)}</span></td><td>${iadeItemLabel(x.barkod)}<div class="depo-td-muted" style="font-size:11px">${esc(x.barkod)}</div></td><td><b>${x.adet}</b></td><td style="font-size:12px">${esc(x.siparis_no||'')}${x.iade_no?'<div class="depo-td-muted">'+esc(x.iade_no)+'</div>':''}<div class="depo-td-muted">${x.kaynak==='manuel'?'elle':'otomatik'} · ${fmt(x.created_at)}</div></td><td style="font-size:12px">${esc(x.neden||'')}</td>
+          <td style="white-space:nowrap"><button class="btn small" style="background:var(--good);color:#fff;border-color:var(--good)" ${state.iadeBusy?'disabled':''} onclick="iadeAl('${x.id}','saglam')">✓ Sağlam — stoğa al</button> <button class="btn small ghost" ${state.iadeBusy?'disabled':''} onclick="iadeAl('${x.id}','hasarli')">✕ Hasarlı</button>${session.role==='admin'?` <button class="btn small ghost" title="Kaydı iptal et" onclick="iadeIptal('${x.id}')">🗑</button>`:''}</td></tr>`).join('')}
         </tbody></table></div>` : `<div class="empty"><h3>${q?'Bu barkod için bekleyen iade yok':'Bekleyen iade yok'}</h3><p>${q?'Aşağıdan elle iade kaydı açıp teslim alabilirsiniz.':'Elle iade kaydı için barkodu okutup aşağıdaki bölümü kullanın.'}</p></div>`}
       ${q ? `<div class="extra-info-box" style="margin-top:14px">
         <div style="font-weight:700;margin-bottom:8px">Listede yok mu? Elle iade kaydı — ${iadeItemLabel(q)}</div>
@@ -2676,7 +2711,7 @@ function renderIadeModal(){
       ${mRows.length ? `<table class="depo-table" style="min-width:0"><thead><tr><th>Model</th><th>İade adedi</th></tr></thead><tbody>${mRows.map(m=>`<tr><td>${esc(m)}</td><td><b>${byM[m]}</b></td></tr>`).join('')}</tbody></table>` : '<p class="depo-td-muted">Veri yok</p>'}`;
   }
   return `<div class="overlay" onmousedown="if(event.target===event.currentTarget) closeModal()">
-    <div class="modal wide" style="max-width:980px">
+    <div class="modal wide" style="max-width:780px">
       <h2>↩ İadeler</h2>
       <p style="color:var(--muted);font-size:12px;margin:-6px 0 12px">İade paketi geldiğinde ürünü açın, barkodu okutun, sağlamsa stoğa alın. Hasarlı ürün stoğa eklenmez.</p>
       <div style="display:flex;gap:6px;margin-bottom:12px">${tabBtn('bekleyen','Bekleyen ('+bekleyen.length+')')}${tabBtn('alinan','Alınanlar')}${tabBtn('ozet','Özet')}</div>
@@ -4130,10 +4165,10 @@ function renderPackOrderModal(){
               <b>${esc(l.refNo)} ${esc(l.colorName)} ${esc(l.sizeLabel)}</b>
               <div class="mini-meta" style="font-size:10.5px">${esc(l.barcode)}${alreadyShipped>0?` · ${alreadyShipped}/${l.qty} daha önce hazırlandı, kalan: ${remaining}`:''}</div>
               <div style="font-size:11px;margin-top:2px;color:${currentStock<=0?'var(--danger)':'var(--muted)'}">Depoda mevcut stok: <b>${currentStock}</b>${currentStock<=0?' — stok yok!':''}</div>
+              ${bedenUyariHTML(l)}
               ${currentStock<=0 ? `<button class="btn small danger-outline" style="margin-top:4px" onclick="openDepoMoveModalFromPacking('${attrEsc(l.barcode)}','${attrEsc(l.refNo)}','${attrEsc(l.colorName)}','${attrEsc(l.sizeLabel)}')">📥 Önce Depo Girişi Yap</button>` : ''}
             </div>
-            <input type="number" min="0" max="${remaining}" value="${confirmed}" style="width:56px;text-align:center;border:1.5px solid var(--line);border-radius:3px;padding:5px" onchange="setPackQtyManual('${attrEsc(l.barcode)}', this.value)" ${running?'disabled':''} />
-            <button class="btn small ghost" style="padding:4px 8px" title="Bu kalemin tamamını hazırlandı say" ${running||done?'disabled':''} onclick="setPackQtyManual('${attrEsc(l.barcode)}', ${remaining})">Tamamı</button>
+            <input type="number" min="0" max="${remaining}" value="${confirmed}" style="width:56px;text-align:center;border:1.5px solid var(--line);border-radius:3px;padding:5px" oninput="setPackQtyManual('${attrEsc(l.barcode)}', this.value)" ${running?'disabled':''} />
             <span style="color:var(--muted);font-size:12px">/ ${remaining}</span>
             ${done ? '<span style="color:var(--good);font-weight:700">✓</span>' : ''}
           </div>`;
@@ -4777,7 +4812,7 @@ function renderDepoView(){
             : `<div onclick="document.getElementById('depo-img-input-${idx}').click()" style="width:36px;height:36px;display:flex;align-items:center;justify-content:center;border:1.5px dashed var(--line);border-radius:4px;color:var(--muted);font-size:8px;text-align:center;cursor:pointer" title="Resim yükle">+ Ekle</div>`
           }<input type="file" id="depo-img-input-${idx}" accept="image/*" style="display:none" onchange="handleDepoRowImage(event,'${attrEsc(it.refNo)}','${attrEsc(it.colorName)}','${attrEsc(it.barcode)}')" /></td>
           <td class="mini-meta" style="font-size:11.5px">${esc(it.barcode)}</td>
-          <td class="name" style="font-size:13px">${esc(detailRefLabel(it.refNo, it.colorName, it.sizeLabel))}</td>
+          <td class="name" style="font-size:13px">${esc(detailRefLabel(it.refNo, it.colorName, it.sizeLabel))}${bedenRozetHTML(it)}</td>
           <td>${kanalChipsHTML(it.barcode)}</td>
           <td>
             <div class="depo-qty-cell">
