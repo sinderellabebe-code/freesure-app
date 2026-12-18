@@ -2560,6 +2560,7 @@ async function waqLogSent(){
     await saveKey('contact:'+contact.id, contact);
   }
 }
+function waqSetFilter(f){ state.waqFilter = (state.waqFilter===f ? '' : f); render(); }
 function waqSetTab(t){ state.waqTab = t; state.waqSelKey = ''; state.waqPrev = ''; render(); }
 function waqAutoSelect(force){
   const key = state.waqTab + '|' + state.waqCountry + '|' + state.waqCap;
@@ -2627,7 +2628,9 @@ function renderWaq(){
   }
   if(tab === 'queue'){
     h += `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">`;
-    ['approved','sent','yes','no','replied','failed','optout','cancelled'].forEach(s => { if(cnt(s)) h += `<span style="font-size:12.5px;background:#eef3f2;border-radius:10px;padding:3px 10px">${WAQ_ST[s]}: <b>${cnt(s)}</b></span>`; });
+    const fl = state.waqFilter || '';
+    h += `<button onclick="waqSetFilter('')" style="font-size:12.5px;border:1px solid ${fl===''?'#8a5a2b':'transparent'};cursor:pointer;background:${fl===''?'#f3e6d6':'#eef3f2'};border-radius:10px;padding:3px 10px">Tümü: <b>${qs.length}</b></button>`;
+    ['approved','sent','yes','no','replied','failed','optout','cancelled'].forEach(s => { if(cnt(s)) h += `<button onclick="waqSetFilter('${s}')" title="Yalnız bunları göster" style="font-size:12.5px;border:1px solid ${fl===s?'#8a5a2b':'transparent'};cursor:pointer;background:${fl===s?'#f3e6d6':'#eef3f2'};border-radius:10px;padding:3px 10px">${WAQ_ST[s]}: <b>${cnt(s)}</b></button>`; });
     const sentQ = qs.filter(q => q.sent_at && !['cancelled','optout'].includes(q.status));
     const nRead = sentQ.filter(q => waqReach(q)==='read').length;
     const nDeliv = sentQ.filter(q => ['read','delivered'].includes(waqReach(q))).length;
@@ -2638,7 +2641,9 @@ function renderWaq(){
     h += `<button class="btn ghost small" onclick="waqCancelAll()" ${cnt('approved')?'':'disabled'}>🚫 Bekleyenlerin hepsini iptal et</button></div>`;
     if(!qs.length){ h += `<div class="empty"><h3>${state.waqLoaded?'Kuyrukta kayıt yok':'Yükleniyor…'}</h3></div></div>`; return h; }
     h += `<div style="border:1px solid #ddd;border-radius:12px;background:#fff;overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#f6f8f7;text-align:left"><th style="padding:8px 10px">Müşteri</th><th>Telefon</th><th>Şablon</th><th>Dil</th><th>Durum</th><th>Teslim / Okundu</th><th>Zaman</th><th></th></tr></thead><tbody>`;
-    qs.slice(0, 150).forEach(q => {
+    const shown = (state.waqFilter ? qs.filter(q => q.status === state.waqFilter) : qs);
+    if(state.waqFilter) h = h.replace('<div style="border:1px solid #ddd;border-radius:12px;background:#fff;overflow:auto">', `<div style="font-size:12px;color:var(--muted);margin:0 0 6px">${shown.length} kayıt gösteriliyor · filtre: ${WAQ_ST[state.waqFilter]||state.waqFilter}</div><div style="border:1px solid #ddd;border-radius:12px;background:#fff;overflow:auto">`);
+    shown.slice(0, 150).forEach(q => {
       const c = state.customers.find(x => x.id === q.customer_id);
       const nm = c ? `<a href="#" onclick="selectCustomer('${c.id}');return false;">${esc(displayName(c))}${c.country?' - '+esc(c.country):''}</a>` : esc(q.name||'');
       h += `<tr style="border-top:1px solid #eee"><td style="padding:7px 10px">${nm}</td><td>+${esc(q.phone)}</td><td>${esc(WAQ_TPL_LABEL[q.template]||q.template)}</td><td>${esc(String(q.lang).toUpperCase())}</td><td>${WAQ_ST[q.status]||esc(q.status)}${q.error?`<div style="color:#8a1020;font-size:11.5px;max-width:260px">${esc(q.error)}</div>`:''}</td><td style="font-size:12.5px">${(()=>{ const r=waqReach(q); if(!r) return '<span style="color:var(--muted)">—</span>'; const t = r==='read' ? (q.read_at||'') : (r==='delivered' ? q.delivered_at : ''); return WAQ_REACH[r] + (t?`<div style="color:var(--muted);font-size:11.5px">${waTime(t)}</div>`:''); })()}</td><td>${waTime(q.sent_at||q.approved_at)}</td><td>${q.status==='approved'?`<button class="btn ghost small" onclick="waqCancel(${q.id})">İptal</button>`:''}</td></tr>`;
