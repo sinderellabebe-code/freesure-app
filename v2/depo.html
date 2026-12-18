@@ -4085,6 +4085,46 @@ async function depoPackingListPdf(orderId){
     showToast('Depocu listesi indirildi');
   }catch(e){ console.error(e); showToast('PDF oluşturulamadı: ' + (e && e.message || e)); }
 }
+function openOrderView(id){ state.orderViewId = id; state.modalMode = 'orderView'; render(); }
+function closeOrderView(){ state.modalMode = 'pendingOrders'; render(); }
+function renderOrderViewModal(){
+  const o = (state.pendingPackingOrders||[]).find(x=>x.id===state.orderViewId);
+  if(!o) return `<div class="overlay" onmousedown="if(event.target===event.currentTarget) closeOrderView()"><div class="modal"><p>Sipariş bulunamadı.</p><div class="modal-actions"><button class="btn ghost" onclick="closeOrderView()">Geri</button></div></div></div>`;
+  const shipped = o.shippedQuantities || {};
+  const cl = orderCustomerLabel(o);
+  const lines = [...o.lines].sort(naturalOrderLineSort);
+  const total = lines.reduce((s,l)=>s+l.qty,0);
+  const rows = lines.map((l,i)=>{
+    const sh = Math.min(shipped[l.barcode]||0, l.qty);
+    const img = imageForRefColor(l.refNo, l.colorName);
+    const st = stockForBarcode(l.barcode, 0);
+    const bedenNot = (typeof bedenTakipModel==='function' && bedenTakipModel(l.refNo)) ? (typeof bedenRozetHTML==='function' ? bedenRozetHTML(l) : '') : '';
+    return `<tr>
+      <td class="depo-td-muted">${i+1}</td>
+      <td>${img?`<img src="${img}" style="width:44px;height:44px;object-fit:contain;background:#fff;border:1px solid var(--line);border-radius:4px" />`:''}</td>
+      <td><b>${esc(detailRefLabel(l.refNo, l.colorName, l.sizeLabel))}</b>${bedenNot}<div class="mini-meta" style="font-size:10.5px">${esc(l.barcode)}</div></td>
+      <td style="text-align:center;font-weight:700">${l.qty}${sh>0?`<div class="mini-meta" style="font-size:10.5px">${sh} hazırlandı</div>`:''}</td>
+      <td style="text-align:center;color:${st<l.qty-sh?'var(--danger)':'var(--muted)'}">${st}</td>
+    </tr>`;
+  }).join('');
+  return `<div class="overlay" onmousedown="if(event.target===event.currentTarget) closeOrderView()">
+    <div class="modal wide" style="max-width:760px">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:8px">
+        <div><h2 style="margin:0">Sipariş ${esc(o.orderNo||'')}</h2>${cl.code||cl.name?`<div style="font-size:13px;margin-top:4px"><b>${esc(cl.code)}</b> ${esc(cl.name)}</div>`:''}<div class="mini-meta" style="margin-top:2px">${fmtDateOrder(o.createdAt)} · ${lines.length} kalem · ${total} çift</div></div>
+        <button class="btn small primary" onclick="openPackOrderModal('${o.id}')">Hazırla</button>
+      </div>
+      <div class="depo-table-wrap" style="max-height:62vh;overflow:auto"><table class="depo-table" style="min-width:520px">
+        <thead><tr><th>#</th><th>Resim</th><th>Ürün</th><th style="text-align:center">Adet</th><th style="text-align:center">Depo stoğu</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>
+      ${o.note||o.notes?`<div style="margin-top:8px;font-size:12.5px;color:var(--muted)">Not: ${esc(o.note||o.notes)}</div>`:''}
+      <div class="modal-actions">
+        <button class="btn ghost" onclick="depoPackingListPdf('${o.id}')">🖨 PDF</button>
+        <button class="btn ghost" onclick="closeOrderView()">Geri</button>
+      </div>
+    </div>
+  </div>`;
+}
 function renderPendingOrdersModal(){
   const orders = state.pendingPackingOrders;
   return `<div class="overlay" onmousedown="if(event.target===event.currentTarget) closeModal()">
@@ -4109,7 +4149,7 @@ function renderPendingOrdersModal(){
             <td class="depo-td-muted">${fmtDateOrder(o.createdAt)}</td>
             <td>${o.lines.length} kalem</td>
             <td>${isPartial ? `<span class="chip other" style="background:var(--warn-bg,#FBF0D6);color:var(--warn,#B98A1E)" title="Kısmen hazırlandı, eksik kaldı">⚠ ${totalShipped}/${totalNeeded} hazırlandı</span>` : (hasDraft ? `<span class="chip other" title="Taslak ilerleme var, henüz kaydedilmedi">⏸ ${totalDraft}/${totalNeeded} taslak</span>` : `<span class="depo-td-muted">Başlanmadı</span>`)}</td>
-            <td style="white-space:nowrap"><button class="btn small ghost" title="Resimli depocu listesi (PDF)" onclick="event.stopPropagation();depoPackingListPdf('${o.id}')">🖨 Liste</button> <button class="btn small primary" onclick="event.stopPropagation();openPackOrderModal('${o.id}')">${(isPartial||hasDraft)?'Devam Et':'Hazırla'}</button></td>
+            <td style="white-space:nowrap"><button class="btn small ghost" title="Siparişi hemen göster (indirmeden)" onclick="event.stopPropagation();openOrderView('${o.id}')">👁 Görüntüle</button> <button class="btn small ghost" title="Resimli depocu listesi (PDF)" onclick="event.stopPropagation();depoPackingListPdf('${o.id}')">🖨 Liste</button> <button class="btn small primary" onclick="event.stopPropagation();openPackOrderModal('${o.id}')">${(isPartial||hasDraft)?'Devam Et':'Hazırla'}</button></td>
           </tr>`;
           }).join('')}
           </tbody>
@@ -4614,6 +4654,7 @@ function render(){
   else if(state.modalMode === 'depoScan') html += renderScanModal();
   else if(state.modalMode === 'scanModePrompt') html += renderScanModePromptModal();
   else if(state.modalMode === 'pendingOrders') html += renderPendingOrdersModal();
+  else if(state.modalMode === 'orderView') html += renderOrderViewModal();
   else if(state.modalMode === 'iade') html += renderIadeModal();
   else if(state.modalMode === 'cameraScanner') html += renderCameraScannerModal();
   else if(state.modalMode === 'packOrder') html += renderPackOrderModal();
