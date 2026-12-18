@@ -4128,12 +4128,12 @@ function renderOrderViewModal(){
 function renderPendingOrdersModal(){
   const orders = state.pendingPackingOrders;
   return `<div class="overlay" onmousedown="if(event.target===event.currentTarget) closeModal()">
-    <div class="modal wide" style="max-width:720px">
+    <div class="modal wide" style="max-width:min(1040px,96vw);width:96vw">
       <h2>Bekleyen Siparişler</h2>
       <p style="color:var(--muted);font-size:12px;margin:-6px 0 12px">Bir siparişi hazırlamaya başlamak veya kaldığınız yerden devam etmek için sağdaki düğmeye tıklayın.</p>
       ${orders.length===0 ? `<div class="empty"><h3>Bekleyen sipariş yok</h3><p>Onaylanmış, hazırlanmayı bekleyen bir sipariş bulunmuyor.</p></div>` : `
-        <div class="depo-table-wrap"><table class="depo-table" style="min-width:560px">
-          <thead><tr><th>Sipariş No</th><th>Cari</th><th>Tarih</th><th>Kalem Sayısı</th><th>Durum</th><th></th></tr></thead>
+        <div class="depo-table-wrap" style="max-height:68vh;overflow-y:auto;overflow-x:auto"><table class="depo-table" style="min-width:0;width:100%;table-layout:auto">
+          <thead><tr><th style="white-space:nowrap">Sipariş No</th><th style="min-width:260px">Cari</th><th style="white-space:nowrap">Tarih</th><th style="white-space:nowrap">Kalem</th><th style="white-space:nowrap">Durum</th><th></th></tr></thead>
           <tbody>
           ${orders.map(o=>{
             const shipped = o.shippedQuantities || {};
