@@ -1826,6 +1826,8 @@ function render(){
     html += renderWa();
   } else if(state.view === 'waq'){
     html += renderWaq();
+  } else if(state.view === 'wat'){
+    html += renderWat();
   } else if(state.view === 'detail'){
     const customer = state.customers.find(c=>c.id===state.selectedId);
     html += customer ? renderDetail(customer) : '<div class="empty"><h3>Müşteri bulunamadı</h3></div>';
@@ -2225,6 +2227,7 @@ function waNavHTML(active){
     <b style="margin-right:6px">WhatsApp</b>
     ${b('wa','💬 Gelen Kutusu'+(u?` <span style="background:#b00020;color:#fff;border-radius:10px;padding:1px 7px;font-size:11px;margin-left:4px">${u}</span>`:''),"state.view='wa';render();loadWaInbox()")}
     ${b('waq','📣 Günlük Gönderim',"state.view='waq';state.waqTab='first';state.waqSelKey='';render();loadWaQueue()")}
+    ${b('wat','✈ Telegram\'a aktar'+(typeof watList==='function'&&state.waqLoaded&&watList().length?` <span style="background:#b00020;color:#fff;border-radius:10px;padding:1px 7px;font-size:11px;margin-left:4px">${watList().length}</span>`:''),"state.view='wat';render();loadWaQueue()")}
     <span style="flex:1"></span>
     <button class="btn ghost small" onclick="state.view='list';render()">← Listeye dön</button>
   </div>`;
@@ -2550,11 +2553,11 @@ async function loadWaQueue(){
     if(error) throw error;
     state.waQueue = data || []; state.waqLoaded = true; state.waqErr = '';
     await waqLogSent();
-    if(state.view==='waq' && !state.modalMode){
+    if((state.view==='waq'||state.view==='wat') && !state.modalMode){
       const a = document.activeElement;
       if(!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) render();
     }
-  }catch(e){ state.waqErr = String(e.message||e); if(state.view==='waq') render(); }
+  }catch(e){ state.waqErr = String(e.message||e); if(state.view==='waq'||state.view==='wat') render(); }
 }
 // Gönderilen şablonu müşteri geçmişine "WhatsApp (otomatik hat)" notu olarak işle (bir kez)
 async function waqLogSent(){
@@ -2571,6 +2574,83 @@ async function waqLogSent(){
     state.contacts = [...state.contacts, contact];
     await saveKey('contact:'+contact.id, contact);
   }
+}
+
+// ---- Telegram'a aktar: WhatsApp'ın ulaşamadığı müşteriler için yarı otomatik gönderim ----
+// Aday: wa_queue'da 131026 (numara WhatsApp'ta yok / teslim edilemedi) veya 130472 (Meta deneyi) hatası alanlar.
+// Bot müşteriye ilk mesajı atamaz; mesaj sizin Telegram hesabınızdan, tek tıkla sohbet açılarak gönderilir.
+state.watHide = {};
+function watTgNote(c){ // bu müşteri için daha önce işlenmiş mi? (not metninden)
+  return (state.contacts||[]).filter(x => x.customerId===c.id && x.channel==='telegram' && /^Telegram \(WhatsApp/.test(String(x.note||'')));
+}
+function watList(){
+  const seen = {}, out = [];
+  (state.waQueue||[]).forEach(q => {
+    if(q.status!=='failed' || q.template!=='tanisma_katalog') return;
+    if(!/^(131026|130472)/.test(String(q.error||''))) return;
+    if(seen[q.customer_id]) return; seen[q.customer_id] = 1;
+    const c = state.customers.find(x => x.id===q.customer_id); if(!c) return;
+    if(watTgNote(c).length) return;
+    if(state.waOptout && state.waOptout[digitsOnly(q.phone)]) return;
+    out.push({cust:c, phone:digitsOnly(q.phone), lang:(c.msgLang || q.lang || custLang(c)), code:String(q.error).slice(0,6)});
+  });
+  return out;
+}
+function watText(r){
+  const lang = r.lang;
+  const name = waqFirstName(r.cust, lang);
+  const parts = waqRender('tanisma_katalog', lang, name).split('\n\n');
+  parts.pop(); // son paragraf WhatsApp'a özgü "DUR/STOP" satırı; Telegram'da çalışmaz
+  return parts.join('\n\n');
+}
+function watOpen(cid){
+  const r = watList().find(x => x.cust.id===cid); if(!r) return;
+  const text = watText(r);
+  try{ navigator.clipboard.writeText(text); }catch(e){}
+  const a=document.createElement('a'); a.href='tg://resolve?phone='+r.phone; a.target='_blank'; a.rel='noopener'; document.body.appendChild(a); a.click(); a.remove();
+  showToast('Metin kopyalandı — Telegram’da yapıştırıp gönderin');
+}
+function watWeb(cid){
+  const r = watList().find(x => x.cust.id===cid); if(!r) return;
+  try{ navigator.clipboard.writeText(watText(r)); }catch(e){}
+  window.open('https://t.me/+'+r.phone, '_blank', 'noopener');
+  showToast('Metin kopyalandı — Telegram’da yapıştırıp gönderin');
+}
+async function watMark(cid, kind){
+  const r = watList().find(x => x.cust.id===cid); if(!r) return;
+  const c = r.cust;
+  const note = kind==='sent'
+    ? 'Telegram (WhatsApp\'a ulaşılamadı): tanışma + katalog sorusu gönderildi ('+String(r.lang).toUpperCase()+')'
+    : 'Telegram (WhatsApp\'a ulaşılamadı): Telegram hesabı bulunamadı';
+  const contact = {id:uid(), customerId:c.id, date:localISO(), time:nowHM(), channel:'telegram', note, createdBy: session.displayName};
+  state.contacts = [...state.contacts, contact]; render();
+  await saveKey('contact:'+contact.id, contact);
+  showToast(kind==='sent' ? 'Gönderildi olarak işaretlendi' : 'İşaretlendi: Telegram hesabı yok');
+}
+function renderWat(){
+  const list = watList();
+  let h = `<div style="max-width:980px;margin:0 auto;padding:0 16px 60px">
+    ${waNavHTML('wat')}
+    <div style="display:flex;align-items:center;justify-content:space-between;margin:6px 0 6px;gap:8px;flex-wrap:wrap">
+      <h2 style="margin:0">✈ Telegram'a aktar <span style="font-weight:400;font-size:13px;color:var(--muted)">(WhatsApp'ın ulaşamadığı müşteriler)</span></h2>
+      <button class="btn ghost small" onclick="loadWaQueue().then(()=>showToast('Güncellendi'))">↻ Yenile</button>
+    </div>
+    <p style="margin:0 0 12px;font-size:12.5px;color:var(--muted)">Bu müşterilere WhatsApp mesajı iletilemedi (numarada WhatsApp yok ya da Meta göndermedi). Her satırda <b>Telegram'da aç</b>'a basın: metin otomatik kopyalanır ve numaranın sohbeti açılır; yapıştırıp gönderin, sonra <b>Gönderildi</b> deyin. Telegram hesabı yoksa <b>Hesap yok</b>'u seçin; liste temizlenir. İlk mesaj Telegram'da bot ile atılamadığı için gönderim sizin hesabınızdan yapılır. Günde 10–15 kişiyi geçmemeniz hesabınız için daha güvenlidir.</p>`;
+  if(!state.waqLoaded) h += `<p>Yükleniyor…</p>`;
+  else if(!list.length) h += `<div class="empty"><h3>Bekleyen kayıt yok</h3><p>WhatsApp'ın ulaşamadığı ve henüz Telegram'dan denenmemiş müşteri bulunmuyor.</p></div>`;
+  else h += `<div style="font-size:12.5px;margin-bottom:8px">${list.length} müşteri bekliyor</div>
+    <div style="overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:13.5px">
+    <thead><tr style="text-align:left;color:var(--muted);font-size:12px"><th style="padding:6px 10px">Müşteri</th><th>Telefon</th><th>Dil</th><th>Neden</th><th></th></tr></thead><tbody>` +
+    list.map(r => `<tr style="border-top:1px solid #eee;vertical-align:top">
+      <td style="padding:8px 10px"><a href="#" onclick="event.preventDefault();selectCustomer('${r.cust.id}')">${esc(displayName(r.cust))}</a><div style="color:var(--muted);font-size:11.5px">${esc(r.cust.country||'')}</div>
+        <details style="margin-top:4px"><summary style="cursor:pointer;font-size:11.5px;color:var(--muted)">Mesajı gör</summary><div style="white-space:pre-wrap;font-size:12px;max-width:420px;margin-top:4px;direction:${r.lang==='ar'?'rtl':'ltr'}">${esc(watText(r))}</div></details></td>
+      <td style="white-space:nowrap">+${esc(r.phone)}</td>
+      <td>${esc(String(r.lang).toUpperCase())}</td>
+      <td style="font-size:11.5px;color:var(--muted)">${r.code==='131026'?'WhatsApp yok':'Meta deneyi'}</td>
+      <td style="white-space:nowrap"><button class="btn small primary" onclick="watOpen('${r.cust.id}')">✈ Telegram'da aç</button> <button class="btn small ghost" title="Telegram uygulaması yoksa web'de aç" onclick="watWeb('${r.cust.id}')">web</button> <button class="btn small ghost" onclick="watMark('${r.cust.id}','sent')">✔ Gönderildi</button> <button class="btn small ghost" onclick="watMark('${r.cust.id}','none')">Hesap yok</button></td>
+    </tr>`).join('') + `</tbody></table></div>`;
+  h += `</div>`;
+  return h;
 }
 function waqSetFilter(f){ state.waqFilter = (state.waqFilter===f ? '' : f); render(); }
 function waqSetTab(t){ state.waqTab = t; state.waqSelKey = ''; state.waqPrev = ''; render(); }
