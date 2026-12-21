@@ -2307,9 +2307,57 @@ function waReplyBox(k, g){
       style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #ccc;border-radius:8px;font:inherit;font-size:14px;resize:vertical" ${sending?'disabled':''}>${esc((state.waDraft&&state.waDraft[k])||'')}</textarea>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px">
       <button class="btn primary small" onclick="waSend('${k}')" ${sending?'disabled':''}>${sending?'Gönderiliyor…':'➤ Gönder'}</button>
+      <button class="btn small ghost" onclick="waSendDoc('${k}','price')" ${sending?'disabled':''} title="Fiyat listesi PDF'i bu hattan gönderilir">📄 Fiyat listesi gönder</button>
+      <button class="btn small ghost" onclick="waSendDoc('${k}','catalog')" ${sending?'disabled':''} title="Katalog PDF'i bu hattan gönderilir">📘 Katalog gönder</button>
       ${g.cust?`<label style="font-size:12.5px;color:var(--muted);display:flex;gap:4px;align-items:center"><input type="checkbox" id="wa-lg-${k}" checked> Müşteri geçmişine kaydet</label>`:''}
       <span style="font-size:12px;color:var(--muted)">Pencere açık · yaklaşık ${left} kaldı</span>
     </div></div>`;
+}
+const WA_DOC_CAPTION = {
+  price: {
+    tr: "FreeSure AW 2026-27 fiyat listemiz ekte (USD, EXW, ambalaj dahil). Minimum sipariş 12 düzine (144 çift), model başına 36 çift. Ödeme: %30 peşin, %70 sevkiyat öncesi. Beden ve renk konusunda memnuniyetle yardımcı oluruz.",
+    en: "Please find our FreeSure AW 2026-27 price list attached (USD, EXW, packing included). Minimum order: 12 dozen (144 pairs), 36 pairs per model. Payment: 30% deposit, 70% before shipment. We will gladly help with sizes and colours.",
+    ru: "Направляем прайс-лист FreeSure AW 2026-27 (USD, EXW, упаковка включена). Минимальный заказ: 12 дюжин (144 пары), по 36 пар на модель. Оплата: 30% предоплата, 70% перед отгрузкой. Будем рады помочь с размерами и цветами.",
+    ar: "نرفق قائمة أسعار FreeSure لموسم خريف/شتاء 2026-27 (بالدولار، تسليم المصنع، شامل التغليف). الحد الأدنى للطلب: 12 دزينة (144 زوجاً)، 36 زوجاً لكل موديل. الدفع: 30% مقدماً و70% قبل الشحن. يسعدنا مساعدتك في المقاسات والألوان."
+  },
+  catalog: {
+    tr: "FreeSure ürün kataloğumuz ekte. Beğendiğiniz modelleri ve talep ettiğiniz adetleri paylaşmanızı rica ederiz.",
+    en: "Please find our FreeSure product catalogue attached. Kindly let us know which models you like and the quantities you need.",
+    ru: "Направляем каталог продукции FreeSure. Пожалуйста, сообщите, какие модели вам понравились и в каком количестве.",
+    ar: "نرفق كتالوج منتجات FreeSure. يرجى إعلامنا بالموديلات التي أعجبتكم والكميات المطلوبة."
+  }
+};
+async function waSendDoc(k, doc){
+  const sb = window.fsSupabase; if(!sb || !sb.functions){ showToast('Bağlantı yok'); return; }
+  const c = waCustomerFor(k);
+  const lang = (c ? custLang(c) : 'en'); const L = (WA_DOC_CAPTION[doc][lang] ? lang : 'en');
+  const caption = WA_DOC_CAPTION[doc][L];
+  const label = doc==='price' ? 'fiyat listesi' : 'katalog';
+  if(!confirm('Bu müşteriye '+label+' PDF’i gönderilsin mi? (dil: '+L.toUpperCase()+')')) return;
+  const lgEl = document.getElementById('wa-lg-'+k); const doLog = !lgEl || lgEl.checked;
+  state.waSending[k] = true; render();
+  try{
+    const { data, error } = await sb.functions.invoke('wa-send', { body: { to: k, doc, text: caption } });
+    if(error){
+      let msg = 'Gönderilemedi';
+      try{ const j = await error.context.json(); if(j && j.error) msg = j.error; }catch(_){ if(error.message) msg = error.message; }
+      throw new Error(msg);
+    }
+    if(!data || !data.ok) throw new Error((data && data.error) || 'Gönderilemedi');
+    const now = new Date();
+    state.waInbox = [{ id:'local-'+Date.now(), direction:'out', phone:k, profile_name:null, msg_type:'document', body:'['+label+' PDF] '+caption, received_at: now.toISOString(), handled:true }, ...state.waInbox];
+    if(c && doLog){
+      const contact = {id:uid(), customerId:c.id, date:localISO(now), time:String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0'), channel:'wa_auto', note:'WhatsApp (otomatik hat): '+label+' PDF gönderildi ('+L.toUpperCase()+')', createdBy:'WhatsApp (otomatik hat)'};
+      state.contacts = [...state.contacts, contact];
+      saveKey('contact:'+contact.id, contact);
+    }
+    await waMarkRead(k);
+    showToast(label.charAt(0).toUpperCase()+label.slice(1)+' gönderildi');
+  }catch(e){
+    showToast(String(e.message || e), true); setTimeout(()=>{const t=document.getElementById('toast'); if(t) t.classList.remove('show');}, 7000);
+  }finally{
+    state.waSending[k] = false; render();
+  }
 }
 async function waSend(k){
   const ta = document.getElementById('wa-r-'+k);
