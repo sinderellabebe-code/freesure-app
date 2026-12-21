@@ -2603,16 +2603,25 @@ function watText(r){
   parts.pop(); // son paragraf WhatsApp'a özgü "DUR/STOP" satırı; Telegram'da çalışmaz
   return parts.join('\n\n');
 }
+async function watCopyText(text){
+  try{ await navigator.clipboard.writeText(text); return true; }catch(e){}
+  try{ const t=document.createElement('textarea'); t.value=text; t.style.position='fixed'; t.style.opacity='0'; document.body.appendChild(t); t.select(); const ok=document.execCommand('copy'); t.remove(); return ok; }catch(e){ return false; }
+}
+async function watCopy(cid){
+  const r = watList().find(x => x.cust.id===cid); if(!r) return;
+  const ok = await watCopyText(watText(r));
+  showToast(ok ? 'Mesaj kopyalandı' : 'Kopyalanamadı — "Mesajı gör"den elle seçin');
+}
 function watOpen(cid){
   const r = watList().find(x => x.cust.id===cid); if(!r) return;
   const text = watText(r);
-  try{ navigator.clipboard.writeText(text); }catch(e){}
+  watCopyText(text);
   const a=document.createElement('a'); a.href='tg://resolve?phone='+r.phone; a.target='_blank'; a.rel='noopener'; document.body.appendChild(a); a.click(); a.remove();
   showToast('Metin kopyalandı — Telegram’da yapıştırıp gönderin');
 }
 function watWeb(cid){
   const r = watList().find(x => x.cust.id===cid); if(!r) return;
-  try{ navigator.clipboard.writeText(watText(r)); }catch(e){}
+  watCopyText(watText(r));
   window.open('https://t.me/+'+r.phone, '_blank', 'noopener');
   showToast('Metin kopyalandı — Telegram’da yapıştırıp gönderin');
 }
@@ -2635,7 +2644,7 @@ function renderWat(){
       <h2 style="margin:0">✈ Telegram'a aktar <span style="font-weight:400;font-size:13px;color:var(--muted)">(WhatsApp'ın ulaşamadığı müşteriler)</span></h2>
       <button class="btn ghost small" onclick="loadWaQueue().then(()=>showToast('Güncellendi'))">↻ Yenile</button>
     </div>
-    <p style="margin:0 0 12px;font-size:12.5px;color:var(--muted)">Bu müşterilere WhatsApp mesajı iletilemedi (numarada WhatsApp yok ya da Meta göndermedi). Her satırda <b>Telegram'da aç</b>'a basın: metin otomatik kopyalanır ve numaranın sohbeti açılır; yapıştırıp gönderin, sonra <b>Gönderildi</b> deyin. Telegram hesabı yoksa <b>Hesap yok</b>'u seçin; liste temizlenir. İlk mesaj Telegram'da bot ile atılamadığı için gönderim sizin hesabınızdan yapılır. Günde 10–15 kişiyi geçmemeniz hesabınız için daha güvenlidir.</p>`;
+    <p style="margin:0 0 12px;font-size:12.5px;color:var(--muted)">Bu müşterilere WhatsApp mesajı iletilemedi (numarada WhatsApp yok ya da Meta göndermedi). Her satırda önce <b>Mesajı kopyala</b>'ya basın, sonra <b>Sohbeti aç</b> ile numaranın Telegram sohbetini açıp yapıştırın (⌘V) ve gönderin; ardından <b>Gönderildi</b> deyin. (Telegram, sohbeti açarken mesajı otomatik dolduramıyor.) Telegram hesabı yoksa <b>Hesap yok</b>'u seçin; liste temizlenir. İlk mesaj Telegram'da bot ile atılamadığı için gönderim sizin hesabınızdan yapılır. Günde 10–15 kişiyi geçmemeniz hesabınız için daha güvenlidir.</p>`;
   if(!state.waqLoaded) h += `<p>Yükleniyor…</p>`;
   else if(!list.length) h += `<div class="empty"><h3>Bekleyen kayıt yok</h3><p>WhatsApp'ın ulaşamadığı ve henüz Telegram'dan denenmemiş müşteri bulunmuyor.</p></div>`;
   else h += `<div style="font-size:12.5px;margin-bottom:8px">${list.length} müşteri bekliyor</div>
@@ -2647,7 +2656,7 @@ function renderWat(){
       <td style="white-space:nowrap">+${esc(r.phone)}</td>
       <td>${esc(String(r.lang).toUpperCase())}</td>
       <td style="font-size:11.5px;color:var(--muted)">${r.code==='131026'?'WhatsApp yok':'Meta deneyi'}</td>
-      <td style="white-space:nowrap"><button class="btn small primary" onclick="watOpen('${r.cust.id}')">✈ Telegram'da aç</button> <button class="btn small ghost" title="Telegram uygulaması yoksa web'de aç" onclick="watWeb('${r.cust.id}')">web</button> <button class="btn small ghost" onclick="watMark('${r.cust.id}','sent')">✔ Gönderildi</button> <button class="btn small ghost" onclick="watMark('${r.cust.id}','none')">Hesap yok</button></td>
+      <td style="white-space:nowrap"><button class="btn small primary" onclick="watCopy('${r.cust.id}')">📋 Mesajı kopyala</button> <button class="btn small ghost" onclick="watOpen('${r.cust.id}')">✈ Sohbeti aç</button> <button class="btn small ghost" title="Telegram uygulaması yoksa web'de aç" onclick="watWeb('${r.cust.id}')">web</button> <button class="btn small ghost" onclick="watMark('${r.cust.id}','sent')">✔ Gönderildi</button> <button class="btn small ghost" onclick="watMark('${r.cust.id}','none')">Hesap yok</button></td>
     </tr>`).join('') + `</tbody></table></div>`;
   h += `</div>`;
   return h;
