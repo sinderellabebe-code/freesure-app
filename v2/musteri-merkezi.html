@@ -176,6 +176,7 @@
   .chip.wa{background:#E4F8EC;color:#1D9A4E;}
   .chip.tg{background:#E3F3FC;color:#1381C7;}
   .chip.em{background:#F6EBE0;color:var(--accent-ink);}
+  .chip.ig{background:#FDE7F1;color:#B02A6B;}
   .chip.other{background:#EEEBE2;color:var(--muted);}
   .log-item .note{margin-top:4px;font-size:13.5px;}
   .log-empty{color:var(--muted);font-size:13px;padding:10px 0;}
@@ -273,8 +274,8 @@ function daysBetween(a,b){
   return Math.round((d2-d1)/86400000);
 }
 function digitsOnly(s){ return (s||'').replace(/[^0-9]/g,''); }
-function CHANNEL_LABEL(c){ return {whatsapp:'WhatsApp', wa_auto:'WhatsApp (otomatik hat)', telegram:'Telegram', email:'E-posta', other:'Diğer/Telefon'}[c] || c; }
-function CHANNEL_CHIP_CLASS(c){ return {whatsapp:'wa', wa_auto:'wa', telegram:'tg', email:'em'}[c] || 'other'; }
+function CHANNEL_LABEL(c){ return {whatsapp:'WhatsApp', wa_auto:'WhatsApp (otomatik hat)', telegram:'Telegram', email:'E-posta', instagram:'Instagram', other:'Diğer/Telefon'}[c] || c; }
+function CHANNEL_CHIP_CLASS(c){ return {whatsapp:'wa', wa_auto:'wa', telegram:'tg', email:'em', instagram:'ig'}[c] || 'other'; }
 function displayName(c){ return (c.adSoyad && c.adSoyad.trim()) || (c.firma && c.firma.trim()) || c.name || '(İsimsiz)'; }
 function trUpperFirst(s){
   if(!s) return s;
@@ -852,7 +853,7 @@ function channelButtonsHTML(c){
   return `<div class="chan-buttons" onclick="event.stopPropagation()">
     <a class="chan-btn wa${waHref?'':' disabled'}" href="${waHref||'#'}" onclick="chanClick('${c.id}','whatsapp',${waHref?1:0})" title="WhatsApp — uygulamayı doğrudan açar (kurulu olmalı)">●</a>
     <a class="chan-btn tg${tgHref?'':' disabled'}" href="${attrEsc(tgHref||'#')}" onclick="chanClick('${c.id}','telegram',${tgUsername?1:0})" title="${tgUsername ? 'Telegram (kullanıcı adı) — uygulamayı doğrudan açar' : (wa ? 'Telegram — telefon no ile, sadece uygulama kuruluysa açılır' : 'Telegram')}">✈</a>
-    <a class="chan-btn ig${igHref?'':' disabled'}" href="${attrEsc(igHref||'#')}" target="_blank" rel="noopener" onclick="chanClick('${c.id}','other',${igHref?1:0})" title="Instagram">📷</a>
+    <a class="chan-btn ig${igHref?'':' disabled'}" href="${attrEsc(igHref||'#')}" target="_blank" rel="noopener" onclick="chanClick('${c.id}','instagram',${igHref?1:0})" title="Instagram">📷</a>
     <a class="chan-btn em${em?'':' disabled'}" href="${em?('mailto:'+attrEsc(em)):'#'}" onclick="chanClick('${c.id}','email',${em?1:0})" title="E-posta">✉</a>
     ${wa2Href ? `<a class="chan-btn wa" href="${wa2Href}" onclick="chanClick('${c.id}','whatsapp',1)" title="2. Telefon (WhatsApp) — uygulamayı doğrudan açar" style="position:relative">●<span style="position:absolute;bottom:-3px;right:-3px;background:var(--accent);color:#fff;border-radius:50%;width:12px;height:12px;font-size:8px;line-height:12px;text-align:center">2</span></a>` : ''}
   </div>`;
@@ -2233,7 +2234,7 @@ async function fsSendMsg(cid, channel){
     else go('mailto:'+em+'?subject='+encodeURIComponent(subj)+'&body='+encodeURIComponent(text));
     showToast('Metin kopyalandı — e-posta boş açılırsa yapıştırın (⌘V)');
   } else { await copy(); showToast('Metin kopyalandı'); return; }
-  const chMap = {whatsapp:'whatsapp', telegram:'telegram', email:'email', gmail:'email', instagram:'other'};
+  const chMap = {whatsapp:'whatsapp', telegram:'telegram', email:'email', gmail:'email', instagram:'instagram'};
   const fi = followInfo(c);
   if(fi && (tpl==='katalog' || tpl==='fiyat')){
     c.follow.sentAt = localISO(); c.follow.dueAt = addDaysISO(c.follow.sentAt, FOLLOW_DAYS);
@@ -2298,9 +2299,9 @@ function chatNoteCheck(force){
   const d = document.createElement('div'); d.id='chat-note-card';
   d.style.cssText='position:fixed;right:16px;bottom:16px;z-index:9999;width:min(420px,calc(100vw - 32px));background:#fff;border:1px solid #D9C48A;border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.25);padding:14px;color:#222';
   d.innerHTML = `<div style="font-weight:700;margin-bottom:2px">📝 Görüşme notu al</div>
-    <div style="font-size:12.5px;color:#666;margin-bottom:8px">${esc(displayName(c))}${c.country?' - '+esc(c.country):''} · ${esc(CHANNEL_LABEL[p.channel]||p.channel)} · ${hm}</div>
+    <div style="font-size:12.5px;color:#666;margin-bottom:8px">${esc(displayName(c))}${c.country?' - '+esc(c.country):''} · ${esc(CHANNEL_LABEL(p.channel))} · ${hm}</div>
     <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px">${chips.map(t=>`<button type="button" class="btn ghost small" style="font-size:11.5px;padding:3px 8px" onclick="chatNoteChip(this)">${esc(t)}</button>`).join('')}</div>
-    <div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;font-size:12.5px">Kanal: <select id="chat-note-ch">${['whatsapp','telegram','email','other'].map(k=>`<option value="${k}" ${p.channel===k?'selected':''}>${esc(CHANNEL_LABEL[k]||k)}</option>`).join('')}</select></div>
+    <div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;font-size:12.5px">Kanal: <select id="chat-note-ch">${['whatsapp','telegram','email','instagram','other'].map(k=>`<option value="${k}" ${p.channel===k?'selected':''}>${esc(CHANNEL_LABEL(k))}</option>`).join('')}</select></div>
     <textarea id="chat-note-text" style="width:100%;min-height:70px;box-sizing:border-box" placeholder="Ne konuştunuz? (katalog/fiyat istedi, sipariş, sonraki adım…)"></textarea>
     <label style="display:flex;gap:6px;align-items:center;font-size:12.5px;margin:8px 0"><input type="checkbox" id="chat-note-kat"> Katalog / fiyat listesi istedi → 5 gün takip</label>
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn small primary" onclick="chatNoteSave()">Kaydet</button><button class="btn small ghost" onclick="chatNoteSave(true)">Notsuz kaydet</button><button class="btn small ghost" onclick="chatNoteOpen()">Müşteriyi aç</button><button class="btn small ghost" style="margin-left:auto" onclick="clearPendingChat()">Görüşme olmadı</button></div>`;
@@ -3360,6 +3361,7 @@ function renderDetail(customer){
           <option value="whatsapp">WhatsApp</option>
           <option value="telegram">Telegram</option>
           <option value="email">E-posta</option>
+          <option value="instagram">Instagram</option>
           <option value="other">Diğer / Telefon</option>
         </select>
       </div>
