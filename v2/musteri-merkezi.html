@@ -2124,14 +2124,20 @@ function quickMsgHTML(c){
       <button class="btn small primary" onclick="fsSendMsg('${c.id}','whatsapp')">● WhatsApp'ta aç</button>
       <button class="btn small ghost" onclick="fsSendMsg('${c.id}','telegram')">✈ Telegram (kopyala + aç)</button>
       <button class="btn small ghost" onclick="fsSendMsg('${c.id}','email')">✉ E-posta</button>
+      <button class="btn small ghost" onclick="fsSendMsg('${c.id}','gmail')" title="Gmail'in web sayfasında yeni e-posta açar">✉ Gmail'de aç</button>
       <button class="btn small ghost" onclick="fsSendMsg('${c.id}','copy')">Kopyala</button>
     </div>
   </div>`;
 }
 async function fsSendMsg(cid, channel){
   const c = state.customers.find(x=>x.id===cid); if(!c) return;
-  const text = (document.getElementById('qm-text')||{}).value || fsMsgText(c).text;
-  const tpl = fsMsgText(c).tpl;
+  let text = (document.getElementById('qm-text')||{}).value || fsMsgText(c).text;
+  let tpl = fsMsgText(c).tpl;
+  // Aday + e-posta: kısa sohbet metni yerine uzun, kişiselleştirilmiş tanışma e-postası gönderilir (metin elle değiştirilmediyse)
+  if((channel==='email' || channel==='gmail') && consentOf(c)==='yok' && tpl==='aday'){
+    const _lang = state.msgLang || fsDefaultLang(c);
+    if(text.trim() === FS_TPLS.aday[_lang](fsMsgFirstName(c,_lang)).trim()){ text = candMailText(c, _lang); tpl = 'aday_mail'; }
+  }
   const go = href => { const a=document.createElement('a'); a.href=href; a.target='_blank'; a.rel='noopener'; document.body.appendChild(a); a.click(); a.remove(); };
   const copy = async () => { try{ await navigator.clipboard.writeText(text); }catch(e){} };
   if(channel==='whatsapp'){
@@ -2142,13 +2148,16 @@ async function fsSendMsg(cid, channel){
     const href = u ? ('tg://resolve?domain='+encodeURIComponent(u)) : (wa ? ('tg://resolve?phone='+wa) : null);
     if(!href){ showToast('Telegram bilgisi yok — metin kopyalandı'); return; }
     go(href); showToast('Metin kopyalandı — Telegram’da yapıştırın');
-  } else if(channel==='email'){
+  } else if(channel==='email' || channel==='gmail'){
     const em=(c.email||'').trim(); if(!em){ showToast('Bu müşteride e-posta yok'); return; }
     const _l = state.msgLang||fsDefaultLang(c);
     const subj = tpl==='aday_mail' ? (_l==='tr' ? 'FreeSure – bebek ayakkabısı üretimi ve iş birliği' : 'FreeSure – baby shoe manufacturer and cooperation') : 'FreeSure';
-    go('mailto:'+em+'?subject='+encodeURIComponent(subj)+'&body='+encodeURIComponent(text));
+    await copy(); // posta uygulaması gövdeyi almazsa yapıştırılabilsin
+    if(channel==='gmail') go('https://mail.google.com/mail/?view=cm&fs=1&to='+encodeURIComponent(em)+'&su='+encodeURIComponent(subj)+'&body='+encodeURIComponent(text));
+    else go('mailto:'+em+'?subject='+encodeURIComponent(subj)+'&body='+encodeURIComponent(text));
+    showToast('Metin kopyalandı — e-posta boş açılırsa yapıştırın (⌘V)');
   } else { await copy(); showToast('Metin kopyalandı'); return; }
-  const chMap = {whatsapp:'whatsapp', telegram:'telegram', email:'email'};
+  const chMap = {whatsapp:'whatsapp', telegram:'telegram', email:'email', gmail:'email'};
   const fi = followInfo(c);
   if(fi && (tpl==='katalog' || tpl==='fiyat')){
     c.follow.sentAt = localISO(); c.follow.dueAt = addDaysISO(c.follow.sentAt, FOLLOW_DAYS);
