@@ -831,6 +831,15 @@ function statusPillHTML(orders){
   return `<span class="status-pill good">${p.diffFromToday} gün kaldı</span>`;
 }
 function channelButtonsHTML(c){
+  if(c.consentStatus==='ret'){
+    const t='Ret verdi — iletişim kurulmaz';
+    return `<div class="chan-buttons" onclick="event.stopPropagation()" title="${t}">
+      <a class="chan-btn wa disabled" href="#" onclick="return false">●</a>
+      <a class="chan-btn tg disabled" href="#" onclick="return false">✈</a>
+      <a class="chan-btn ig disabled" href="#" onclick="return false">📷</a>
+      <a class="chan-btn em disabled" href="#" onclick="return false">✉</a>
+    </div>`;
+  }
   const wa = digitsOnly(c.phone);
   const tgUsername = (c.telegram||'').replace('@','').trim();
   const tgHref = tgUsername ? ('tg://resolve?domain=' + encodeURIComponent(tgUsername)) : (wa ? ('tg://resolve?phone=' + wa) : null);
@@ -2077,7 +2086,7 @@ function reachWarnHTML(c){
 function consentBoxHTML(c){
   const v = consentOf(c);
   if(!v && !/satış araştırması/i.test(c.howMet||'')) return '';
-  const info = v==='yok' ? 'Soğuk aday: izin alınmadı. Otomatik WhatsApp/e-posta gönderilmez; yalnızca tek tek, ret cümleli mesajla ulaşın.' : (v==='verdi' ? 'İzin verdi: normal müşteri olarak takip edilir.' : (v==='ret' ? 'Ret verdi: hiçbir otomatik mesaj gitmez. Kayıt silinmedi.' : 'İzin kaydı yok.'));
+  const info = v==='yok' ? 'Soğuk aday: izin alınmadı. Otomatik WhatsApp/e-posta gönderilmez; yalnızca tek tek, ret cümleli mesajla ulaşın.' : (v==='verdi' ? 'İzin verdi: normal müşteri olarak takip edilir.' : (v==='ret' ? 'Ret verdi: otomatik mesaj gitmez, kanal simgeleri ve mesaj düğmeleri kapalı. Kayıt silinmedi.' : 'İzin kaydı yok.'));
   const dt = c.consentDate ? (' · '+fmtDate(c.consentDate)) : '';
   return `<div class="extra-info-box" style="margin-bottom:16px">
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div style="font-weight:600">🛡 İzin durumu</div>${consentChipHTML(c)}<span style="color:var(--muted);font-size:12.5px">${esc(info)}${dt}${c.consentSource?(' · Kaynak: '+esc(c.consentSource)):''}</span></div>
@@ -2170,6 +2179,9 @@ function fsMsgText(c){
   const T = FS_TPLS[tpl]; return {lang, tpl, text: T[lang](fsMsgFirstName(c, lang), c) };
 }
 function quickMsgHTML(c){
+  if(consentOf(c)==='ret'){
+    return `<div class="extra-info-box" style="margin-bottom:16px;background:#FBE3E3;color:#9B1C1C"><b>⛔ Bu firma iletişimi reddetti (Ret).</b> Mesaj gönderme düğmeleri kapalı. Firma sonradan kendisi yazıp izin verirse yukarıdaki "İzin durumu" kutusundan <b>✔ İzin verdi</b>'ni seçin, düğmeler açılır.</div>`;
+  }
   const m = fsMsgText(c);
   const _r = reachOf(c);
   return `<div class="extra-info-box" style="margin-bottom:16px">
@@ -2191,6 +2203,7 @@ function quickMsgHTML(c){
 }
 async function fsSendMsg(cid, channel){
   const c = state.customers.find(x=>x.id===cid); if(!c) return;
+  if(consentOf(c)==='ret'){ showToast('⛔ Bu firma ret verdi — mesaj gönderilmez'); return; }
   let text = (document.getElementById('qm-text')||{}).value || fsMsgText(c).text;
   let tpl = fsMsgText(c).tpl;
   // Aday + e-posta: kısa sohbet metni yerine uzun, kişiselleştirilmiş tanışma e-postası gönderilir (metin elle değiştirilmediyse)
