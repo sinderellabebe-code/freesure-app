@@ -864,6 +864,7 @@ const state = {
   orderFilter: '',
   followFilter: '',
   howMetFilter: '',
+  consentFilter: '',
   msgLang: '',
   msgTpl: '',
   sortBy: 'name-asc',
@@ -1259,6 +1260,7 @@ async function saveCustomer(cust){
   } else {
     if(orig.follow && !cust.follow) cust.follow = orig.follow; // katalog/fiyat takibi düzenlemede silinmesin
     if(orig.msgLang && cust.msgLang === undefined) cust.msgLang = orig.msgLang;
+    if(cust.consentStatus === undefined){ cust.consentStatus = orig.consentStatus; cust.consentDate = orig.consentDate; cust.consentChannel = orig.consentChannel; cust.consentSource = orig.consentSource; } // izin durumu düzenlemede silinmesin
     cust.customerNo = orig.customerNo;
     cust.createdAt = orig.createdAt;
     cust.createdBy = orig.createdBy;
@@ -1985,8 +1987,49 @@ const FS_TPLS = {
   fiyat: {label:'Fiyat listesi gönderimi', tr:(n)=>`Merhaba ${n}, FreeSure güncel fiyat listemiz ektedir. Sipariş ve seri/numara planlaması için yardımcı olmaktan memnuniyet duyarız. Sevgiler, FreeSure`, en:(n)=>`Hello ${n}, here is our current FreeSure price list. We would be glad to help with your order and size/series planning. Kind regards, FreeSure`},
   takip: {label:'Takip: katalog/fiyat listesine bakabildiniz mi?', tr:(n)=>`Merhaba ${n}, geçen günlerde gönderdiğimiz katalog ve fiyat listesine göz atabildiniz mi? Beğendiğiniz modeller ya da sormak istedikleriniz varsa memnuniyetle yardımcı olurum. Sevgiler, FreeSure`, en:(n)=>`Hello ${n}, were you able to look at the catalog and price list we sent a few days ago? If you have favorite models or any questions, I will be happy to help. Kind regards, FreeSure`},
   siparis: {label:'Sipariş hazırlanıyor bilgisi', tr:(n)=>`Merhaba ${n}, siparişiniz hazırlanıyor. Sevkiyata çıktığında ayrıca bilgilendireceğim. Teşekkürler, FreeSure`, en:(n)=>`Hello ${n}, your order is being prepared. I will let you know as soon as it ships. Thank you, FreeSure`},
+  aday: {label:'Aday: tanışma (ret cümleli)', tr:(n)=>`Merhaba ${n}, ben FreeSure'dan Salih Tetik. 0-12 ay bebek ayakkabısı üreticisiyiz; tasarım ve el yapımı modellerimiz ve isme özel üretimimiz var. Mağazanıza uygun olabileceğini düşünerek kısaca tanıtmak istedim. Katalog ve fiyat listemizi göndermemi ister misiniz? İlgilenmezseniz "hayır" yazmanız yeterli, size bir daha yazmayacağım. Sevgiler, FreeSure`, en:(n)=>`Hello ${n}, this is Salih Tetik from FreeSure. We manufacture baby shoes (0-12 months) with designer and handmade models and private-label production. I thought they might suit your store. Would you like me to send our catalog and price list? If you are not interested, just reply "no" and I will not write again. Kind regards, FreeSure`},
   tesekkur: {label:'Teşekkür / tanışma sonrası', tr:(n)=>`Merhaba ${n}, bizi ziyaret ettiğiniz ve tanıştığımız için teşekkür ederim. FreeSure olarak sorularınız için her zaman buradayım.`, en:(n)=>`Hello ${n}, thank you for visiting us and for getting to know FreeSure. I am always here for any questions.`}
 };
+// ---- izin durumu (aday / verdi / ret) ----
+function consentOf(c){ const v=(c&&c.consentStatus||'').toLowerCase(); return (v==='yok'||v==='verdi'||v==='ret') ? v : ''; }
+function consentFilterMatch(c, f){
+  const v = consentOf(c);
+  if(f==='aday') return v==='yok';
+  if(f==='verdi') return v==='verdi';
+  if(f==='ret') return v==='ret';
+  if(f==='eski') return v==='';
+  return true;
+}
+function consentChipHTML(c){
+  const v = consentOf(c);
+  if(v==='yok') return '<span class="chip" style="background:#FFF3CD;color:#7A5B00" title="Soğuk aday: izin alınmadı, otomatik mesaj gitmez">Aday</span>';
+  if(v==='verdi') return '<span class="chip wa" title="İzin verdi">İzin ✓</span>';
+  if(v==='ret') return '<span class="chip" style="background:#FBE3E3;color:#9B1C1C" title="Ret: otomatik mesaj gitmez, listeden çıkarıldı">Ret</span>';
+  return '';
+}
+async function setConsent(cid, st){
+  const c = state.customers.find(x=>x.id===cid); if(!c) return;
+  if(st==='ret' && !confirm('Bu kayıt "Ret" olarak işaretlenecek: otomatik mesaj almaz, kayıt silinmez. Devam edilsin mi?')) return;
+  const label = {verdi:'İzin verdi', ret:'Ret (listeden çıkarıldı)', yok:'Aday (izin yok)'}[st];
+  c.consentStatus = st; c.consentDate = localISO().slice(0,10); c.consentChannel = c.consentChannel || 'manuel';
+  if(!c.consentSource) c.consentSource = 'manuel';
+  await followPersist(c, 'İzin durumu: '+label, 'other');
+  showToast('İzin durumu: '+label);
+}
+function consentBoxHTML(c){
+  const v = consentOf(c);
+  if(!v && !/satış araştırması/i.test(c.howMet||'')) return '';
+  const info = v==='yok' ? 'Soğuk aday: izin alınmadı. Otomatik WhatsApp/e-posta gönderilmez; yalnızca tek tek, ret cümleli mesajla ulaşın.' : (v==='verdi' ? 'İzin verdi: normal müşteri olarak takip edilir.' : (v==='ret' ? 'Ret verdi: hiçbir otomatik mesaj gitmez. Kayıt silinmedi.' : 'İzin kaydı yok.'));
+  const dt = c.consentDate ? (' · '+fmtDate(c.consentDate)) : '';
+  return `<div class="extra-info-box" style="margin-bottom:16px">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div style="font-weight:600">🛡 İzin durumu</div>${consentChipHTML(c)}<span style="color:var(--muted);font-size:12.5px">${esc(info)}${dt}${c.consentSource?(' · Kaynak: '+esc(c.consentSource)):''}</span></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+      <button class="btn small ghost" ${v==='verdi'?'disabled':''} onclick="setConsent('${c.id}','verdi')">✔ İzin verdi</button>
+      <button class="btn small ghost" ${v==='ret'?'disabled':''} onclick="setConsent('${c.id}','ret')">✖ Ret</button>
+      <button class="btn small ghost" ${v==='yok'?'disabled':''} onclick="setConsent('${c.id}','yok')">🟡 Aday (izin yok)</button>
+    </div>
+  </div>`;
+}
 function fsDefaultLang(c){ const k=(c.country||'').toLowerCase(); return (k.indexOf('türk')>=0||k.indexOf('turk')>=0) ? 'tr' : 'en'; }
 function fsMsgFirstName(c, lang){
   lang = lang || fsDefaultLang(c);
@@ -1998,7 +2041,7 @@ function fsMsgFirstName(c, lang){
 function fsMsgText(c){
   const lang = state.msgLang || fsDefaultLang(c);
   const fi = followInfo(c);
-  const tpl = state.msgTpl || (fi && (fi.st==='due') ? 'takip' : (fi && !fi.f.sentAt ? (fi.f.katalog ? 'katalog' : 'fiyat') : 'katalog'));
+  const tpl = state.msgTpl || (consentOf(c)==='yok' && !(fi && fi.f && fi.f.sentAt) ? 'aday' : null) || (fi && (fi.st==='due') ? 'takip' : (fi && !fi.f.sentAt ? (fi.f.katalog ? 'katalog' : 'fiyat') : 'katalog'));
   const T = FS_TPLS[tpl]; return {lang, tpl, text: T[lang](fsMsgFirstName(c, lang)) };
 }
 function quickMsgHTML(c){
@@ -2849,6 +2892,7 @@ function getFilteredSortedCustomers(){
     if(state.orderFilter && !orderFilterMatch(c.id, state.orderFilter)) return false;
     if(state.followFilter && !followFilterMatch(c, state.followFilter)) return false;
     if(state.howMetFilter && (c.howMet||'').trim() !== state.howMetFilter) return false;
+    if(state.consentFilter && !consentFilterMatch(c, state.consentFilter)) return false;
     if(state.search){
       const q = state.search.toLowerCase();
       const hay = ((c.adSoyad||'') + ' ' + (c.firma||'') + ' ' + (c.name||'')).toLowerCase();
@@ -2987,7 +3031,14 @@ function renderList(){
       <option value="due" ${state.followFilter==='due'?'selected':''}>⏰ Tekrar sorma zamanı gelen</option>
     </select>
     ${howMets.length ? `<select onchange="state.howMetFilter=this.value;render()" title="Nasıl tanıştık"><option value="">Tanışma: tümü</option>${howMets.map(h=>`<option value="${attrEsc(h)}" ${state.howMetFilter===h?'selected':''}>${esc(h)}</option>`).join('')}</select>` : ''}
-    ${(state.orderFilter||state.followFilter||state.howMetFilter) ? `<button class="btn ghost small" onclick="state.orderFilter='';state.followFilter='';state.howMetFilter='';render()">✕ Filtreleri temizle</button>` : ''}
+    <select onchange="state.consentFilter=this.value;render()" title="İzin durumuna göre filtrele (adaylar = soğuk, izin alınmamış)">
+      <option value="">İzin: tümü</option>
+      <option value="aday" ${state.consentFilter==='aday'?'selected':''}>🟡 Adaylar (izin yok)</option>
+      <option value="verdi" ${state.consentFilter==='verdi'?'selected':''}>✔ İzin verdi</option>
+      <option value="ret" ${state.consentFilter==='ret'?'selected':''}>✖ Ret</option>
+      <option value="eski" ${state.consentFilter==='eski'?'selected':''}>Eski müşteriler (izin kaydı yok)</option>
+    </select>
+    ${(state.orderFilter||state.followFilter||state.howMetFilter||state.consentFilter) ? `<button class="btn ghost small" onclick="state.orderFilter='';state.followFilter='';state.howMetFilter='';state.consentFilter='';render()">✕ Filtreleri temizle</button>` : ''}
     <button class="btn ghost small" onclick="state.view='wa';render();loadWaInbox()">💬 WhatsApp${waUnread()?` <b style="background:#b00020;color:#fff;border-radius:10px;padding:1px 7px;font-size:11px;margin-left:4px">${waUnread()}</b>`:''}</button>
     <button class="btn ghost small" onclick="state.view='diag';render()">🔍 Veri Kontrolü</button>
     <select onchange="setSortBy(this.value)">
@@ -3038,7 +3089,7 @@ function renderList(){
           <div onclick="event.stopPropagation()"><input type="checkbox" ${state.selectedCustomers.has(c.id)?'checked':''} onchange="toggleCustomerSelect('${c.id}')" /></div>
           <div class="name-cell">
             <div class="name-row"><span class="cust-id">${customerCodeDisplay(c)}</span>${nameLineHTML(c)}</div>
-            <div style="margin-top:5px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">${lastContactPillHTML(c.id)}${followChipHTML(c)}${followMenuHTML(c)}</div>
+            <div style="margin-top:5px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">${lastContactPillHTML(c.id)}${consentChipHTML(c)}${followChipHTML(c)}${followMenuHTML(c)}</div>
             <div class="mini-meta">Kayıt: ${c.createdAt?fmtDate(c.createdAt):'—'} · Toplam: ${amtFor(c.id, totalOrderValue(ordersFor(c.id)))}${lastOrderOf(ordersFor(c.id)) ? ' · Son sipariş: '+amtFor(c.id, orderAmount(lastOrderOf(ordersFor(c.id)))) : ''} · <span style="color:${balanceColor(customerBalance(c.id,ordersFor(c.id)))}">Bakiye: ${balanceLabelFor(c.id, customerBalance(c.id,ordersFor(c.id)))}</span></div>
           </div>
           <div style="color:var(--muted)">${esc(c.country)}</div>
@@ -3112,6 +3163,7 @@ function renderDetail(customer){
   </div>
 
   ${orderChipsHTML(customer.id) ? `<div style="margin:-4px 0 14px"><span style="color:var(--muted);font-size:12.5px;margin-right:6px">Güncel sipariş durumu:</span>${orderChipsHTML(customer.id)}</div>` : ''}
+  ${consentBoxHTML(customer)}
   ${followBoxHTML(customer)}
   ${quickMsgHTML(customer)}
   ${(customer.address || customer.social || customer.instagram || customer.howMet || customer.msgLang || customer.hitapAdi || customer.notes || customer.companyType || customer.contactTitle || customer.website || customer.phone2) ? `<div class="extra-info-box">
