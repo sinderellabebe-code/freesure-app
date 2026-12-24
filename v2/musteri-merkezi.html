@@ -865,6 +865,7 @@ const state = {
   followFilter: '',
   howMetFilter: '',
   consentFilter: '',
+  reachFilter: '',
   msgLang: '',
   msgTpl: '',
   sortBy: 'name-asc',
@@ -2001,6 +2002,40 @@ Made in Türkiye`},
   aday_mail: {label:'Aday: tanışma e-postası (uzun, kişiselleştirilmiş)', tr:(n,c)=>candMailText(c,'tr'), en:(n,c)=>candMailText(c,'en')},
   tesekkur: {label:'Teşekkür / tanışma sonrası', tr:(n)=>`Merhaba ${n}, bizi ziyaret ettiğiniz ve tanıştığımız için teşekkür ederim. FreeSure olarak sorularınız için her zaman buradayım.`, en:(n)=>`Hello ${n}, thank you for visiting us and for getting to know FreeSure. I am always here for any questions.`}
 };
+// ---- ulaşım bilgisi: hangi kanaldan ulaşılabilir? ----
+function reachOf(c){
+  const tel = digitsOnly(c.phone||'').length >= 10;
+  const em = !!(c.email||'').trim();
+  const ig = !!(c.instagram||'').replace('@','').trim();
+  const tg = !!(c.telegram||'').replace('@','').trim();
+  return {tel, em, ig, tg, none: !(tel||em||ig||tg)};
+}
+function reachFilterMatch(c, f){
+  const r = reachOf(c);
+  if(f==='tel') return r.tel;
+  if(f==='notel') return !r.tel;
+  if(f==='em') return r.em;
+  if(f==='noem') return !r.em;
+  if(f==='igonly') return !r.tel && !r.em && (r.ig || r.tg);
+  if(f==='none') return r.none;
+  return true;
+}
+function reachChipsHTML(c){
+  if(consentOf(c)!=='yok') return '';
+  const r = reachOf(c);
+  const chip = (t, red) => `<span class="chip" style="background:${red?'#FBE3E3':'#EEEBE2'};color:${red?'#9B1C1C':'var(--muted)'}">${t}</span>`;
+  if(r.none) return chip('⛔ ulaşım bilgisi yok', true);
+  const miss = [];
+  if(!r.tel) miss.push('tel yok');
+  if(!r.em) miss.push('e-posta yok');
+  if(!r.ig) miss.push('IG yok');
+  return miss.map(m=>chip(m, !r.tel && !r.em)).join('');
+}
+function reachSummaryHTML(list){
+  const c = {n:list.length, tel:0, em:0, ig:0, none:0, igonly:0};
+  list.forEach(x=>{ const r=reachOf(x); if(r.tel)c.tel++; if(r.em)c.em++; if(r.ig)c.ig++; if(r.none)c.none++; if(!r.tel&&!r.em&&(r.ig||r.tg))c.igonly++; });
+  return `<div style="font-size:12.5px;color:var(--muted);margin:2px 0 10px">Bu listede ${c.n} kayıt: 📞 ${c.tel} telefonlu · ✉ ${c.em} e-postalı · 📷 ${c.ig} Instagram'lı · yalnız Instagram/Telegram ${c.igonly} · <b style="color:${c.none?'#9B1C1C':'inherit'}">hiç ulaşım bilgisi olmayan ${c.none}</b></div>`;
+}
 // ---- izin durumu (aday / verdi / ret) ----
 function consentOf(c){ const v=(c&&c.consentStatus||'').toLowerCase(); return (v==='yok'||v==='verdi'||v==='ret') ? v : ''; }
 function consentFilterMatch(c, f){
@@ -2980,6 +3015,7 @@ function getFilteredSortedCustomers(){
     if(state.followFilter && !followFilterMatch(c, state.followFilter)) return false;
     if(state.howMetFilter && (c.howMet||'').trim() !== state.howMetFilter) return false;
     if(state.consentFilter && !consentFilterMatch(c, state.consentFilter)) return false;
+    if(state.reachFilter && !reachFilterMatch(c, state.reachFilter)) return false;
     if(state.search){
       const q = state.search.toLowerCase();
       const hay = ((c.adSoyad||'') + ' ' + (c.firma||'') + ' ' + (c.name||'')).toLowerCase();
@@ -3125,7 +3161,16 @@ function renderList(){
       <option value="ret" ${state.consentFilter==='ret'?'selected':''}>✖ Ret</option>
       <option value="eski" ${state.consentFilter==='eski'?'selected':''}>Eski müşteriler (izin kaydı yok)</option>
     </select>
-    ${(state.orderFilter||state.followFilter||state.howMetFilter||state.consentFilter) ? `<button class="btn ghost small" onclick="state.orderFilter='';state.followFilter='';state.howMetFilter='';state.consentFilter='';render()">✕ Filtreleri temizle</button>` : ''}
+    <select onchange="state.reachFilter=this.value;render()" title="Hangi kanaldan ulaşılabildiğine göre filtrele">
+      <option value="">Ulaşım: tümü</option>
+      <option value="tel" ${state.reachFilter==='tel'?'selected':''}>📞 Telefonu olan</option>
+      <option value="notel" ${state.reachFilter==='notel'?'selected':''}>Telefonu olmayan</option>
+      <option value="em" ${state.reachFilter==='em'?'selected':''}>✉ E-postası olan</option>
+      <option value="noem" ${state.reachFilter==='noem'?'selected':''}>E-postası olmayan</option>
+      <option value="igonly" ${state.reachFilter==='igonly'?'selected':''}>📷 Yalnız Instagram/Telegram (tel + e-posta yok)</option>
+      <option value="none" ${state.reachFilter==='none'?'selected':''}>⛔ Hiç ulaşım bilgisi yok</option>
+    </select>
+    ${(state.orderFilter||state.followFilter||state.howMetFilter||state.consentFilter||state.reachFilter) ? `<button class="btn ghost small" onclick="state.orderFilter='';state.followFilter='';state.howMetFilter='';state.consentFilter='';state.reachFilter='';render()">✕ Filtreleri temizle</button>` : ''}
     <button class="btn ghost small" onclick="state.view='wa';render();loadWaInbox()">💬 WhatsApp${waUnread()?` <b style="background:#b00020;color:#fff;border-radius:10px;padding:1px 7px;font-size:11px;margin-left:4px">${waUnread()}</b>`:''}</button>
     <button class="btn ghost small" onclick="state.view='diag';render()">🔍 Veri Kontrolü</button>
     <select onchange="setSortBy(this.value)">
@@ -3157,6 +3202,7 @@ function renderList(){
     </div></div>` : ''}
     <button class="btn danger-outline small" ${selectedCount===0?'disabled':''} onclick="deleteSelectedCustomers()">Seçilenleri Sil (${selectedCount})</button>
     <div class="count">${sorted.length} / ${state.customers.length} müşteri</div>
+    ${(state.consentFilter==='aday' || state.reachFilter) ? reachSummaryHTML(sorted) : ''}
   </div>`;
 
 
@@ -3176,7 +3222,7 @@ function renderList(){
           <div onclick="event.stopPropagation()"><input type="checkbox" ${state.selectedCustomers.has(c.id)?'checked':''} onchange="toggleCustomerSelect('${c.id}')" /></div>
           <div class="name-cell">
             <div class="name-row"><span class="cust-id">${customerCodeDisplay(c)}</span>${nameLineHTML(c)}</div>
-            <div style="margin-top:5px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">${lastContactPillHTML(c.id)}${consentChipHTML(c)}${followChipHTML(c)}${followMenuHTML(c)}</div>
+            <div style="margin-top:5px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">${lastContactPillHTML(c.id)}${consentChipHTML(c)}${reachChipsHTML(c)}${followChipHTML(c)}${followMenuHTML(c)}</div>
             <div class="mini-meta">Kayıt: ${c.createdAt?fmtDate(c.createdAt):'—'} · Toplam: ${amtFor(c.id, totalOrderValue(ordersFor(c.id)))}${lastOrderOf(ordersFor(c.id)) ? ' · Son sipariş: '+amtFor(c.id, orderAmount(lastOrderOf(ordersFor(c.id)))) : ''} · <span style="color:${balanceColor(customerBalance(c.id,ordersFor(c.id)))}">Bakiye: ${balanceLabelFor(c.id, customerBalance(c.id,ordersFor(c.id)))}</span></div>
           </div>
           <div style="color:var(--muted)">${esc(c.country)}</div>
