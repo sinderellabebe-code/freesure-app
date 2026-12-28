@@ -934,6 +934,19 @@ async function init(){
     showToast('Sunucuya bağlanılamadı — internet bağlantınızı kontrol edin');
   }
   state.loaded = true;
+  // Müşteri Merkezi'nden gelen bağlantılar: ?order=<id> (detay) veya ?edit=<id> (düzenle) — yalnızca ilk yüklemede
+  if(!state._deepLinkDone){
+    state._deepLinkDone = true;
+    try{
+      const q = new URLSearchParams(location.search);
+      const oid = q.get('edit') || q.get('order');
+      const ord = oid ? state.orders.find(x=>x.id===oid) : null;
+      if(ord && Array.isArray(ord.lines)){
+        if(q.get('edit')) editOrderDraft(oid);
+        else { state.selectedOrderId = oid; state.view = 'orderDetail'; }
+      }
+    }catch(e){}
+  }
   render();
 }
 async function refreshData(){
@@ -1182,6 +1195,8 @@ function addOrderColorLine(refNo, colorName){
   render();
 }
 function removeOrderColorLine(groupKey){
+  const _g = state.orderDraft.lines.find(l=>l.groupKey===groupKey);
+  if(_g && _g.sizes.some(s=>(s.packed||0)>0)){ showToast('Bu renkte depoda hazırlanmış adet var — kaldırılamaz, adetleri hazırlanan adede kadar düşürebilirsiniz'); return; }
   state.orderDraft.lines = state.orderDraft.lines.filter(l=>l.groupKey!==groupKey);
   render();
 }
@@ -1368,8 +1383,9 @@ function refreshOrderTotalsBox(changedGroupKey){
 function setOrderLineQty(groupKey, barcode, value){
   const line = state.orderDraft.lines.find(l=>l.groupKey===groupKey);
   if(!line) return;
-  const qty = Math.max(0, parseInt(value,10)||0);
+  let qty = Math.max(0, parseInt(value,10)||0);
   const sz = line.sizes.find(s=>s.barcode===barcode);
+  if(sz && qty < (sz.packed||0)){ qty = sz.packed; showToast('Depoda hazırlanan adet ('+sz.packed+') altına inilemez'); }
   if(sz) sz.qty = qty; // yalnızca bu bedenin adedi değişir
   refreshOrderTotalsBox(groupKey);
 }
@@ -1379,7 +1395,7 @@ function fillOrderLineAll(groupKey, value){
   const line = state.orderDraft.lines.find(l=>l.groupKey===groupKey);
   if(!line) return;
   const qty = Math.max(0, parseInt(value,10)||0);
-  line.sizes.forEach(s=>{ s.qty = qty; });
+  line.sizes.forEach(s=>{ s.qty = Math.max(qty, s.packed||0); });
   render();
 }
 // Birim fiyat: virgülden sonra istenen kadar hane yazılabilir (8,245 / 8,25197). 1–2 haneli tam sayı kısmı + virgül = ondalık;
@@ -1455,7 +1471,9 @@ async function saveOrderDraft(){
 }
 function editOrderDraft(orderId){
   const o = state.orders.find(x=>x.id===orderId);
-  if(!o || o.status!=='draft') return;
+  if(!o || (o.status!=='draft' && !(o.status==='approved' && session.role!=='depocu'))) return;
+  const isApproved = o.status==='approved';
+  const shipped = o.shippedQuantities || {};
   const lines = [];
   const byKey = {};
   o.lines.forEach(l=>{
@@ -1463,17 +1481,70 @@ function editOrderDraft(orderId){
     if(!byKey[key]){
       const product = state.products.find(p=>String(p.refNo).trim().toUpperCase()===String(l.refNo).trim().toUpperCase());
       const variant = product ? state.variants.find(v=>v.productId===product.id && normColor(v.colorName)===normColor(l.colorName)) : null;
-      byKey[key] = { groupKey:key, refNo: l.refNo, colorName: l.colorName, image: variant?variant.image:null, unitPrice: l.unitPrice, sizes: [] };
+      byKey[key] = { groupKey:key, refNo: l.refNo, colorName: l.colorName, image: variant?variant.image:null, unitPrice: l.unitPrice, sizes: [], _variant: variant };
       lines.push(byKey[key]);
     }
-    byKey[key].sizes.push({barcode:l.barcode, sizeLabel:l.sizeLabel, qty:l.qty});
+    byKey[key].sizes.push({barcode:l.barcode, sizeLabel:l.sizeLabel, qty:l.qty, packed: Number(shipped[l.barcode])||0});
+  });
+  // Aynı rengin siparişte olmayan diğer bedenleri de (adet 0 ile) gösterilsin — sonradan beden eklenip düzeltilebilsin.
+  lines.forEach(g=>{
+    const have = new Set(g.sizes.map(s=>s.barcode));
+    if(g._variant){
+      skusFor(g._variant.id).forEach(sk=>{
+        if(have.has(sk.barcode)) return; have.add(sk.barcode);
+        g.sizes.push({barcode:sk.barcode, sizeLabel: sk.customSizeLabel || (SIZES.find(x=>x.code===sk.sizeCode)||{}).short || sk.sizeCode || '', qty:0, packed:0});
+      });
+    }
+    state.warehouseItems.filter(w=>orderGroupKey(w.refNo, w.colorName)===g.groupKey).forEach(w=>{
+      if(have.has(w.barcode)) return; have.add(w.barcode);
+      g.sizes.push({barcode:w.barcode, sizeLabel:w.sizeLabel||'', qty:0, packed:0});
+    });
+    delete g._variant;
   });
   lines.forEach(l=>l.sizes.sort(naturalSizeSort));
-  state.orderDraft = { id: o.id, customerId: o.customerId, lines, discountType: o.discountType, discountValue: o.discountValue, deposit: o.deposit, notes: o.notes||'' };
+  state.orderDraft = { id: o.id, orderNo: o.orderNo, editApproved: isApproved, customerId: o.customerId, lines, discountType: o.discountType, discountValue: o.discountValue, deposit: o.deposit, notes: o.notes||'' };
   state.orderCustomerSearch = '';
   state.orderProductSearch = '';
   state.orderImportReport = null;
   state.view = 'orderNew';
+  render();
+}
+async function saveApprovedEdit(){
+  if(state.orderDraftSaving) return;
+  const d = state.orderDraft;
+  if(!d || !d.editApproved) return;
+  const flat = flattenOrderLines(d);
+  if(flat.length===0){ showToast('En az bir kalem kalmalı — siparişi kaldırmak için İptal Et kullanın'); return; }
+  if(!confirm('Onaylı siparişin değişiklikleri kaydedilsin mi?\nRezerve edilen stok yeni adetlere göre otomatik güncellenecek.')) return;
+  state.orderDraftSaving = true;
+  render();
+  showToast('Kaydediliyor…');
+  try{
+    const res = await fetchWithTimeout(API_URL, {
+      method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'},
+      body: JSON.stringify({action:'updateApprovedOrder', auth:{username:session.username, passwordHash:session.passwordHash}, orderId:d.id, editedBy: session.displayName,
+        order:{ lines: flat, discountType: d.discountType, discountValue: d.discountValue, deposit: d.deposit, notes: d.notes }})
+    }, 30000);
+    const data = await res.json();
+    if(data && data.ok){
+      state.orderDraft = null;
+      state.orderDraftSaving = false;
+      await init();
+      state.selectedOrderId = d.id;
+      state.view = 'orderDetail';
+      render();
+      if(data.shortages && data.shortages.length>0){
+        const t = data.shortages.map(s=>`• ${s.refNo} ${s.colorName} ${s.sizeLabel}: istenen ${s.requested}, mevcut ${s.available}, üretilmesi gereken ${s.shortBy}`).join('\n');
+        alert('Sipariş güncellendi. ⚠ Bazı ürünler stokta yok — üretim listesine eklenmeli:\n\n'+t);
+      } else {
+        showToast('Sipariş güncellendi, stok rezervi ayarlandı');
+      }
+      return;
+    }
+    const msg = data && (data.message || data.error);
+    showToast('Kaydedilemedi'+(msg?' — '+msg:' — tekrar deneyin'));
+  }catch(e){ showToast('Sunucuya bağlanılamadı'+(e&&e.message?' ('+e.message+')':'')); }
+  state.orderDraftSaving = false;
   render();
 }
 async function approveOrderAction(orderId){
@@ -3086,6 +3157,7 @@ function orderActionSelectHTML(o){
     options.push('<option value="approve">✓ Onayla</option>');
     options.push('<option value="cancel">✕ İptal Et</option>');
   } else if(o.status==='approved'){
+    options.push('<option value="edit">✎ Siparişi Düzenle</option>');
     options.push('<option value="pack">📦 Depoda Hazırlanıyor (Detaya Git)</option>');
     options.push('<option value="cancel">✕ İptal Et</option>');
   } else if(o.status==='packed'){
@@ -3102,6 +3174,7 @@ function handleOrderStatusAction(orderId, action){
   if(!action) return;
   if(action==='approve') approveOrderAction(orderId);
   else if(action==='cancel') cancelOrderAction(orderId);
+  else if(action==='edit') editOrderDraft(orderId);
   else if(action==='pack'){ state.selectedOrderId=orderId; state.view='orderDetail'; render(); }
   else if(action==='deliver') deliverOrderAction(orderId);
   else if(action==='return') returnOrderAction(orderId);
@@ -3247,7 +3320,7 @@ function renderOrdersListView(){
           <td>${money(o.customerId, orderTotal(o))}</td>
           <td><span class="chip ${orderStatusChipClass(o.status)}">${orderStatusLabel(o.status)}</span>${hasShortage?' <span title="Üretim gerekiyor">⚠</span>':''}</td>
           <td class="depo-actions">
-            ${o.status==='draft' ? `<button class="btn small ghost" onclick="editOrderDraft('${o.id}')">Düzenle</button>` : ''}
+            ${(o.status==='draft'||o.status==='approved') ? `<button class="btn small ghost" onclick="editOrderDraft('${o.id}')">Düzenle</button>` : ''}
             ${orderActionSelectHTML(o)}
             <button class="btn small ghost" onclick="downloadOrderProforma('${o.id}')">Yazdır</button>
             ${c ? `<a class="btn small ghost" href="musteri-merkezi.html?customer=${encodeURIComponent(c.id)}" target="_blank" rel="noopener" style="text-decoration:none">Müşteriye Git</a>` : ''}
@@ -3303,13 +3376,14 @@ function renderOrderNewView(){
   const balance = total - (Number(d.deposit)||0);
 
   let out = `<button class="btn ghost small" style="margin-bottom:14px" onclick="if(confirm('Kaydedilmemiş değişiklikler kaybolacak, çıkmak istediğinize emin misiniz?')){state.orderDraft=null;state.view='orders';render();}">← Vazgeç</button>
-  <h2 style="font-family:'Fraunces',serif;margin:0 0 16px">Yeni Sipariş</h2>
+  <h2 style="font-family:'Fraunces',serif;margin:0 0 16px">${d.editApproved ? 'Siparişi Düzenle — '+esc(d.orderNo||'') : 'Yeni Sipariş'}</h2>
+  ${d.editApproved ? `<div class="bulk-help" style="margin-bottom:14px"><b>Onaylı sipariş düzenleniyor.</b> Adetleri değiştirdiğinizde rezerve stok otomatik ayarlanır. Depoda hazırlanmış adedin altına inilemez; müşteri değiştirilemez. Her değişiklik siparişe düzenleme geçmişi olarak kaydedilir.</div>` : ''}
 
   <div class="field">
     <label>Müşteri</label>
     ${customer ? `<div class="extra-info-box" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0">
       <span><b>${esc(customerName(customer))}</b> · ${esc(customer.country||'')}</span>
-      <button class="btn small ghost" onclick="setOrderCustomer(null)">Değiştir</button>
+      ${d.editApproved ? '' : `<button class="btn small ghost" onclick="setOrderCustomer(null)">Değiştir</button>`}
     </div>` : `
       <input type="text" id="order-customer-search-input" placeholder="Müşteri adı veya firma ara…" value="${attrEsc(state.orderCustomerSearch)}" onkeydown="if(event.key==='Enter') setOrderCustomerSearch(this.value)" />
       <button class="btn ghost small" onclick="setOrderCustomerSearch(document.getElementById('order-customer-search-input').value)">Ara</button>
@@ -3359,7 +3433,8 @@ function renderOrderNewView(){
             <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:8px">
               ${l.sizes.map(s=>`<div style="display:flex;flex-direction:column;align-items:center;gap:3px">
                 <label style="font-size:10px;color:var(--muted);text-transform:none;font-weight:400">${esc(s.sizeLabel)}</label>
-                <input type="number" min="0" value="${s.qty}" style="width:52px;text-align:center;border:1.5px solid var(--line);border-radius:3px;padding:5px" oninput="setOrderLineQty('${attrEsc(l.groupKey)}','${s.barcode}',this.value)" />
+                <input type="number" min="${s.packed||0}" value="${s.qty}" style="width:52px;text-align:center;border:1.5px solid var(--line);border-radius:3px;padding:5px" oninput="setOrderLineQty('${attrEsc(l.groupKey)}','${s.barcode}',this.value)" />
+                ${(s.packed||0)>0 ? `<span style="font-size:9px;color:var(--accent-ink)" title="Depoda hazırlanmış adet">hazırlanan ${s.packed}</span>` : ''}
               </div>`).join('')}
               <div style="display:flex;flex-direction:column;align-items:center;gap:3px;margin-left:8px;padding-left:12px;border-left:1px dashed var(--line)">
                 <label style="font-size:10px;color:var(--muted);text-transform:none;font-weight:400" title="Yazıp Enter'a basın: bu renkteki tüm bedenlere aynı adet yazılır">Tümü</label>
@@ -3404,7 +3479,9 @@ function renderOrderNewView(){
   </div>
 
   <div class="modal-actions" style="justify-content:flex-start">
-    <button class="btn primary" ${state.orderDraftSaving?'disabled':''} onclick="saveOrderDraft()">${state.orderDraftSaving?'⏳ Kaydediliyor…':'Taslak Olarak Kaydet'}</button>
+    ${d.editApproved
+      ? `<button class="btn primary" ${state.orderDraftSaving?'disabled':''} onclick="saveApprovedEdit()">${state.orderDraftSaving?'⏳ Kaydediliyor…':'Değişiklikleri Kaydet'}</button>`
+      : `<button class="btn primary" ${state.orderDraftSaving?'disabled':''} onclick="saveOrderDraft()">${state.orderDraftSaving?'⏳ Kaydediliyor…':'Taslak Olarak Kaydet'}</button>`}
   </div>`;
   return out;
 }
@@ -3437,7 +3514,7 @@ function renderOrderDetailView(order){
       <div style="color:var(--muted);font-size:13px">${esc(customerName(c))} · ${fmtDateOrder(order.createdAt)} · <span class="chip ${orderStatusChipClass(order.status)}">${orderStatusLabel(order.status)}</span></div>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
-      ${order.status==='draft' ? `<button class="btn ghost small" onclick="editOrderDraft('${order.id}')">Düzenle</button>` : ''}
+      ${(order.status==='draft'||order.status==='approved') ? `<button class="btn ghost small" onclick="editOrderDraft('${order.id}')">✎ Düzenle</button>` : ''}
       ${order.status==='draft' ? `<button class="btn primary small" onclick="approveOrderAction('${order.id}')">Onayla (Stok Rezerve Et)</button>` : ''}
       ${order.status==='approved' ? `<span class="field-msg" style="margin:0">Depocu, Depo sayfasından "Bekleyen Siparişler" bölümünde barkodları okutarak/girip hazırlayacak.</span>
       <button class="btn ghost small" onclick="openShipOrderModal('${order.id}')">veya Buradan Hazırlandı Olarak İşaretle</button>` : ''}
@@ -3459,6 +3536,23 @@ function renderOrderDetailView(order){
     <div class="extra-info-row"><span class="extra-info-label">Kargo</span><span class="extra-info-value">${esc(order.shipment.cargoCompany||'—')}</span></div>
     <div class="extra-info-row"><span class="extra-info-label">Hazırlanma Tarihi</span><span class="extra-info-value">${fmtDateOrder(order.shipment.shippedAt)}</span></div>
     ${order.deliveredAt ? `<div class="extra-info-row"><span class="extra-info-label">Teslim Tarihi ve Saati</span><span class="extra-info-value">${fmtDateTimeOrder(order.deliveredAt)}</span></div>` : ''}
+  </div>` : ''}
+
+  ${(order.editHistory && order.editHistory.length>0) ? `<div class="bulk-help">
+    <b>✎ Düzenleme Geçmişi</b>
+    <div style="margin-top:6px">
+      ${order.editHistory.slice().reverse().map(h=>`<div style="padding:4px 0;border-top:1px solid var(--line)">
+        <div style="font-size:11px;color:var(--muted)">${fmtDateTimeOrder(h.at)}${h.by?' · '+esc(h.by):''}</div>
+        ${(h.changes||[]).map(c=>{
+          if(c.barcode && c.from!==undefined) return `<div>• ${esc(c.refNo||'')} ${esc(c.colorName||'')} ${esc(c.sizeLabel||'')}: ${c.from} → ${c.to} adet</div>`;
+          if(c.barcode && c.priceFrom!==undefined) return `<div>• ${esc(c.refNo||'')} ${esc(c.colorName||'')} ${esc(c.sizeLabel||'')}: birim fiyat ${c.priceFrom} → ${c.priceTo}</div>`;
+          if(c.discount) return `<div>• İndirim değişti</div>`;
+          if(c.deposit) return `<div>• Peşinat: ${c.deposit.from} → ${c.deposit.to}</div>`;
+          if(c.note) return `<div>• Not değişti</div>`;
+          return '';
+        }).join('')}
+      </div>`).join('')}
+    </div>
   </div>` : ''}
 
   ${(order.returns && order.returns.length>0) ? `<div class="bulk-help" style="border-color:var(--accent-ink)">

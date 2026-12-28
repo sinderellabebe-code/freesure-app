@@ -884,6 +884,7 @@ const state = {
   selectedId: null,
   modalMode: null,   // null | 'new' | customer object (edit)
   detailTab: 'contacts',
+  editingOrderId: null,
   bulkImportRunning: false,
   bulkImportReview: null,
   bulkImportDuplicates: [],
@@ -1393,6 +1394,20 @@ async function addOrderFromForm(cid){
   render();
   const ok = await saveKey('order:'+order.id, order);
   if(ok) showToast('Sipariş kaydedildi');
+}
+async function saveEditOrder(id){
+  const prev = state.orders.find(x=>x.id===id);
+  if(!prev) return;
+  const date = document.getElementById('oe-date').value || prev.date;
+  const amount = parseFloat(String(document.getElementById('oe-amount').value).replace(',','.')) || 0;
+  const note = document.getElementById('oe-note').value.trim();
+  const upd = Object.assign({}, prev, {date, amount, note});
+  state.orders = state.orders.map(x=>x.id===id ? upd : x);
+  state.editingOrderId = null;
+  render();
+  const ok = await saveKey('order:'+id, upd);
+  if(ok) showToast('Sipariş güncellendi');
+  else { state.orders = state.orders.map(x=>x.id===id ? prev : x); render(); }
 }
 async function deleteOrder(cid, id){
   state.orders = state.orders.filter(o=>o.id!==id);
@@ -3400,7 +3415,21 @@ function renderDetail(customer){
             <span>${fmtDate(orderDateOf(o))}</span>
             <span style="font-weight:700;color:var(--ink)">${amtFor(customer.id, orderAmount(o))}</span>
             ${bal>0 ? `<span style="color:var(--danger);font-size:11px">Bakiye: ${amtFor(customer.id, bal)}</span>` : ''}
-            <a class="nav-link" style="margin-left:auto" href="siparis.html" target="_blank" rel="noopener">Detay →</a>
+            <span style="margin-left:auto;display:inline-flex;gap:10px">
+              ${(o.status==='draft'||o.status==='approved') ? `<a class="nav-link" href="siparis.html?edit=${encodeURIComponent(o.id)}" target="_blank" rel="noopener">✎ Düzenle</a>` : ''}
+              <a class="nav-link" href="siparis.html?order=${encodeURIComponent(o.id)}" target="_blank" rel="noopener">Detay →</a>
+            </span>
+          </div>
+        </div>`;
+      }
+      if(state.editingOrderId===o.id){
+        return `<div class="log-item">
+          <div class="mini-form">
+            <div class="f"><label>Sipariş Tarihi</label><input type="date" id="oe-date" value="${esc(String(o.date||todayISO()).slice(0,10))}" /></div>
+            <div class="f"><label>Tutar</label><input type="number" id="oe-amount" step="0.01" min="0" value="${Number(o.amount)||0}" style="width:110px" /></div>
+            <div class="f" style="flex:1"><label>Not</label><textarea id="oe-note">${esc(o.note||'')}</textarea></div>
+            <button class="btn small primary" onclick="saveEditOrder('${o.id}')">Kaydet</button>
+            <button class="btn small ghost" onclick="state.editingOrderId=null;render()">Vazgeç</button>
           </div>
         </div>`;
       }
@@ -3409,7 +3438,10 @@ function renderDetail(customer){
           <span>${fmtDate(o.date)}</span>
           ${o.amount ? `<span style="font-weight:700;color:var(--ink)">${amtFor(customer.id, o.amount)}</span>` : ''}
           ${o.createdBy ? `<span style="color:var(--muted);font-size:11px">· ${esc(o.createdBy)}</span>` : ''}
-          <button class="btn small ghost" style="margin-left:auto;padding:2px 8px" onclick="deleteOrder('${customer.id}','${o.id}')">Sil</button>
+          <span style="margin-left:auto;display:inline-flex;gap:6px">
+            <button class="btn small ghost" style="padding:2px 8px" onclick="state.editingOrderId='${o.id}';render()">✎ Düzenle</button>
+            <button class="btn small ghost" style="padding:2px 8px" onclick="deleteOrder('${customer.id}','${o.id}')">Sil</button>
+          </span>
         </div>
         ${o.note ? `<div class="note">${esc(o.note)}</div>` : ''}
       </div>`;
