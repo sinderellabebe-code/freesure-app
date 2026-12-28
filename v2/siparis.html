@@ -3819,7 +3819,7 @@ async function buildOrderProformaPDF(order){
   drawTableHeader();
 
   const colBoxW = 36;
-  const colsPerRow = Math.min(3, Math.max(1, Math.floor((pageW - margin*2) / colBoxW)));
+  const colsPerRow = 2; // her satırda en fazla 2 renk
   for(const m of modelRows){
     const totalQty = m.colors.reduce((s,cl)=>s+cl.sizes.reduce((s2,x)=>s2+x.qty,0),0);
     const netUnit = m.unitPrice * (1 - dRate);
