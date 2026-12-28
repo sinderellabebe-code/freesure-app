@@ -2386,7 +2386,7 @@ async function persistNewWarehouseItem(item){
   }catch(e){}
 }
 async function deleteSelectedSingle(barcode){
-  if(!confirm('Bu depo kaydını (stok bilgisini) silmek istediğinize emin misiniz?\n\n⚠ Bu işlem SADECE stok kaydını siler — modelin katalog kaydı (resim, isim, fiyat) SİLİNMEZ. Modeli de tamamen kaldırmak isterseniz, bunu Model Yönetimi\'nden ayrıca yapmanız gerekir.\n\n(Geçmiş hareket kayıtları korunur.)')) return;
+  if(!confirm('Bu depo kaydı listeden GİZLENECEK (veritabanında kalır, geçmiş hareketler korunur). Modelin katalog kaydı (resim, isim, fiyat) etkilenmez.\n\nHiç işlem görmemiş hatalı bir kaydı tamamen silmek için (yönetici) kaydı işaretleyip \'🧹 Kalıcı Sil\' kullanın.\n\nDevam edilsin mi?')) return;
   await deleteWarehouseItems([barcode]);
 }
 async function deleteSelectedDepoItems(){
@@ -4847,7 +4847,7 @@ function renderDepoView(){
       ${canManage ? `<button class="danger" ${state.depoDeleteRunning?'disabled':''} onclick="fsMenuClose();deleteAllDepoItems()">🗑 Tümünü Sil</button>` : ''}
     </div></div>` : ''}
     ${canManage ? `<button class="btn danger-outline small" ${(selectedCount===0||state.depoDeleteRunning)?'disabled':''} onclick="deleteSelectedDepoItems()">${state.depoDeleteRunning?'⏳ Siliniyor…':'Seçilenleri Sil ('+selectedCount+')'}</button>` : ''}
-    ${session.role==='admin' && selectedCount>0 ? `<button class="btn danger-outline small" ${state.depoDeleteRunning?'disabled':''} onclick="purgeSelectedDepoItems()" title="Yönetici: hiç işlem görmemiş kayıtları gerçekten siler (gizlemez)">🧹 Kalıcı Sil (${selectedCount})</button>` : ''}
+    ${session.role==='admin' ? `<button class="btn danger-outline small" ${(selectedCount===0||state.depoDeleteRunning)?'disabled':''} onclick="purgeSelectedDepoItems()" title="Yönetici: hiç işlem görmemiş kayıtları gerçekten siler (gizlemez)">🧹 Kalıcı Sil (${selectedCount})</button>` : ''}
     ${canManage && selectedCount>0 ? `<button class="btn ghost small" onclick="clearDepoSelection()">✕ Seçimi Temizle (${selectedCount})</button>` : ''}
     <div class="count">${items.length} / ${state.warehouseItems.length} kayıt</div>
   </div>
