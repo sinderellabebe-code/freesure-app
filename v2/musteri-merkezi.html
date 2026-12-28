@@ -3066,7 +3066,10 @@ function getFilteredSortedCustomers(){
     if(state.search){
       const q = state.search.toLowerCase();
       const hay = ((c.adSoyad||'') + ' ' + (c.firma||'') + ' ' + (c.name||'')).toLowerCase();
-      if(!hay.includes(q)) return false;
+      const qd = digitsOnly(q);
+      const phoneHit = qd.length>=3 && (digitsOnly(c.phone).includes(qd) || digitsOnly(c.phone2).includes(qd));
+      const mailHit = q.includes('@') && ((c.email||'').toLowerCase().includes(q));
+      if(!hay.includes(q) && !phoneHit && !mailHit) return false;
     }
     return true;
   });
@@ -3231,7 +3234,7 @@ function renderList(){
       <option value="status-desc" ${state.sortBy==='status-desc'?'selected':''}>Sipariş Durumu (Sağlıklı önce)</option>
       <option value="contact-stale" ${state.sortBy==='contact-stale'?'selected':''}>Son İletişim (En eski önce)</option>
     </select>
-    <input type="text" id="mm-search-input" placeholder="İsme veya firmaya göre ara…" value="${attrEsc(state.search)}" onkeydown="if(event.key==='Enter') setSearch(this.value)" />
+    <input type="text" id="mm-search-input" placeholder="İsim, firma veya telefon ara…" value="${attrEsc(state.search)}" onkeydown="if(event.key==='Enter') setSearch(this.value)" />
     <button class="btn ghost small" onclick="setSearch(document.getElementById('mm-search-input').value)">Ara</button>
     ${state.search ? `<button class="btn ghost small" onclick="clearMMSearch()">✕ Temizle</button>` : ''}
     <button class="btn ghost small" onclick="refreshData()">↻ Yenile</button>
