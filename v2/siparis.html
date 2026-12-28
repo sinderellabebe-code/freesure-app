@@ -3735,6 +3735,22 @@ function xlsHeaderStyle(row){
   row.height = 22;
 }
 
+// Dosya adı: "<Tür> - S-0070 - Müşteri adı - 2026-12-28"
+function orderFileName(kind, order, ext){
+  const c = customerById(order.customerId);
+  const clean = t=>String(t||'').replace(/[\\/:*?"<>|]+/g,' ').replace(/\s+/g,' ').trim().slice(0,45);
+  const d = order.createdAt ? String(order.createdAt).slice(0,10) : todayISO();
+  return [kind, order.orderNo||'', clean(c?customerName(c):''), d].filter(Boolean).join(' - ') + '.' + ext;
+}
+// İndirim oranı (satır bazında gösterim için): yüzde ise kendisi, tutar ise toplam içindeki efektif oran.
+function orderDiscountRate(order){
+  const sub = orderLineSubtotal(order), da = orderDiscountAmount(order);
+  return sub>0 ? Math.min(1, da/sub) : 0;
+}
+function pctLabel(rate, order){
+  if(order.discountType==='percent') return '%'+String(Number(order.discountValue)||0).replace('.',',');
+  return '%'+(rate*100).toFixed(2).replace('.',',');
+}
 // ---------- Proforma PDF ----------
 async function buildOrderProformaPDF(order){
   const { jsPDF } = window.jspdf;
@@ -3786,9 +3802,13 @@ async function buildOrderProformaPDF(order){
 
   // Compact table header
   doc.setFont('helvetica','bold'); doc.setFontSize(7.5); doc.setTextColor(130,130,130);
+  const hasDisc = orderDiscountAmount(order) > 0.004;
+  const dRate = hasDisc ? orderDiscountRate(order) : 0;
+  const X = hasDisc ? {qty:-84, unit:-62, disc:-42, net:-22} : {qty:-42, unit:-22};
   doc.text('MODEL / COLORS', margin, y);
-  doc.text('QTY', pageW-margin-42, y, {align:'right'});
-  doc.text('UNIT PRICE', pageW-margin-22, y, {align:'right'});
+  doc.text('QTY', pageW-margin+X.qty, y, {align:'right'});
+  doc.text('UNIT PRICE', pageW-margin+X.unit, y, {align:'right'});
+  if(hasDisc){ doc.text('DISCOUNT', pageW-margin+X.disc, y, {align:'right'}); doc.text('DISC. PRICE', pageW-margin+X.net, y, {align:'right'}); }
   doc.text('AMOUNT', pageW-margin, y, {align:'right'});
   doc.setTextColor(0,0,0);
   y += 3;
@@ -3799,7 +3819,8 @@ async function buildOrderProformaPDF(order){
   const colsPerRow = Math.max(1, Math.floor((pageW - margin*2) / colBoxW));
   for(const m of modelRows){
     const totalQty = m.colors.reduce((s,cl)=>s+cl.sizes.reduce((s2,x)=>s2+x.qty,0),0);
-    const lineTotal = totalQty * m.unitPrice;
+    const netUnit = m.unitPrice * (1 - dRate);
+    const lineTotal = totalQty * netUnit;
 
     const colorBlocks = m.colors.map(cl=>{
       const sizeText = cl.sizes.map(s=>`${s.sizeLabel}:${s.qty}`).join('  ');
@@ -3817,8 +3838,12 @@ async function buildOrderProformaPDF(order){
     doc.setFont('helvetica','bold'); doc.setFontSize(9.5); doc.setTextColor(0,0,0);
     doc.text(`Ref: ${m.refNo}`, margin, y+4);
     doc.setFont('helvetica','normal'); doc.setFontSize(9);
-    doc.text(`${totalQty} ${m.unit}`, pageW-margin-42, y+4, {align:'right'});
-    doc.text(`${moneyPdf(order.customerId, m.unitPrice)}`, pageW-margin-22, y+4, {align:'right'});
+    doc.text(`${totalQty} ${m.unit}`, pageW-margin+X.qty, y+4, {align:'right'});
+    doc.text(`${moneyPdf(order.customerId, m.unitPrice)}`, pageW-margin+X.unit, y+4, {align:'right'});
+    if(hasDisc){
+      doc.text(pctLabel(dRate, order), pageW-margin+X.disc, y+4, {align:'right'});
+      doc.text(`${moneyPdf(order.customerId, netUnit)}`, pageW-margin+X.net, y+4, {align:'right'});
+    }
     doc.setFont('helvetica','bold');
     doc.text(`${moneyPdf(order.customerId, lineTotal)}`, pageW-margin, y+4, {align:'right'});
     y += 6;
@@ -3853,19 +3878,30 @@ async function buildOrderProformaPDF(order){
   const discountAmt = orderDiscountAmount(order);
   const total = orderTotal(order);
   const balance = orderBalance(order);
-  function totalsRow(label, value, bold){
-    doc.setFont('helvetica', bold?'bold':'normal'); doc.setFontSize(bold?10:8.5);
-    doc.text(label, pageW-margin-55, y);
-    doc.text(value, pageW-margin, y, {align:'right'});
-    y += bold ? 6 : 5;
+  // Özet tablosu: kutulu, satır satır
+  const rowsT = [];
+  rowsT.push(['Total Quantity', orderQtyByUnit(order), false]);
+  if(discountAmt>0.004){
+    rowsT.push(['Order Value (before discount)', moneyPdf(order.customerId, subtotal), false]);
+    rowsT.push(['Total Discount'+(order.discountType==='percent' ? ' ('+pctLabel(0,order)+')' : ''), '−'+moneyPdf(order.customerId, discountAmt), false]);
+    rowsT.push(['Net Total (after discount)', moneyPdf(order.customerId, total), true]);
+  } else {
+    rowsT.push(['Total', moneyPdf(order.customerId, total), true]);
   }
-  totalsRow('Total Quantity', orderQtyByUnit(order), false);
-  totalsRow('Subtotal', moneyPdf(order.customerId, subtotal), false);
-  if(discountAmt>0) totalsRow('Discount', '−'+moneyPdf(order.customerId, discountAmt), false);
-  totalsRow('Total', moneyPdf(order.customerId, total), true);
-  if((Number(order.deposit)||0)>0) totalsRow('Deposit Paid', '−'+moneyPdf(order.customerId, order.deposit), false);
+  if((Number(order.deposit)||0)>0) rowsT.push(['Deposit Paid', '−'+moneyPdf(order.customerId, order.deposit), false]);
   const balPdf = balanceLabelValue(balance, order.customerId, true);
-  totalsRow(balPdf.label, balPdf.value, true);
+  rowsT.push([balPdf.label, balPdf.value, true]);
+  const tw = 100, rh = 7, tx = pageW-margin-tw;
+  doc.setDrawColor(190,190,190); doc.setLineWidth(0.2);
+  rowsT.forEach((rw,i)=>{
+    const ry = y + i*rh;
+    if(rw[2]){ doc.setFillColor(238,240,239); doc.rect(tx, ry-4.8, tw, rh, 'F'); }
+    doc.rect(tx, ry-4.8, tw, rh);
+    doc.setFont('helvetica', rw[2]?'bold':'normal'); doc.setFontSize(rw[2]?10:8.5); doc.setTextColor(0,0,0);
+    doc.text(rw[0], tx+3, ry);
+    doc.text(rw[1], tx+tw-3, ry, {align:'right'});
+  });
+  y += rowsT.length*rh;
 
   if(order.notes){
     y += 5;
@@ -4052,7 +4088,7 @@ function downloadPackingListExcel(orderId){
   ws['!cols'] = [{wch:10},{wch:50},{wch:10},{wch:8}];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Packing List');
-  XLSX.writeFile(wb, `Depocu-Listesi-${order.orderNo}.xlsx`);
+  XLSX.writeFile(wb, orderFileName('Depocu Listesi', order, 'xlsx'));
 }
 async function downloadPackingList(orderId){
   const order = state.orders.find(o=>o.id===orderId);
@@ -4146,7 +4182,7 @@ async function downloadPackingList(orderId){
   }
 
   addPdfFooterToAllPages(doc, pageW, pageH, margin, pdfOrderLabel(order), 'Sayfa');
-  doc.save(`Depocu-Listesi-${order.orderNo}.pdf`);
+  doc.save(orderFileName('Depocu Listesi', order, 'pdf'));
 }
 async function downloadOrderProforma(orderId){
   const order = state.orders.find(o=>o.id===orderId);
@@ -4154,7 +4190,7 @@ async function downloadOrderProforma(orderId){
   if(!window.jspdf){ showToast('PDF kütüphanesi yüklenemedi — internet bağlantınızı kontrol edin'); return; }
   showToast('PDF hazırlanıyor…');
   const doc = await buildOrderProformaPDF(order);
-  doc.save(`Proforma-${order.orderNo}.pdf`);
+  doc.save(orderFileName('Proforma', order, 'pdf'));
 }
 async function downloadOrderProformaExcel(orderId){
   const order = state.orders.find(o=>o.id===orderId);
@@ -4177,7 +4213,12 @@ async function downloadOrderProformaExcel(orderId){
 
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Proforma');
-  ws.columns = [{width:13},{width:10},{width:14},{width:26},{width:10},{width:7},{width:12},{width:13}];
+  const hasDisc = orderDiscountAmount(order) > 0.004;
+  const dRate = hasDisc ? orderDiscountRate(order) : 0;
+  const NC = hasDisc ? 10 : 8;               // sütun sayısı
+  const AMT = hasDisc ? 10 : 8;              // Amount sütunu (1 tabanlı)
+  ws.columns = hasDisc ? [{width:13},{width:10},{width:14},{width:26},{width:10},{width:7},{width:12},{width:11},{width:13},{width:14}]
+                       : [{width:13},{width:10},{width:14},{width:26},{width:10},{width:7},{width:12},{width:13}];
   ws.getCell('A1').value = 'PROFORMA INVOICE'; ws.getCell('A1').font = {bold:true, size:14};
   ws.getCell('A2').value = 'No'; ws.getCell('B2').value = order.orderNo||'';
   ws.getCell('A3').value = 'Date'; ws.getCell('B3').value = fmtDateOrder(order.createdAt);
@@ -4185,15 +4226,20 @@ async function downloadOrderProformaExcel(orderId){
   ['A2','A3','A4'].forEach(a=>ws.getCell(a).font = {bold:true});
   const hr = 6;
   const hdr = ws.getRow(hr);
-  hdr.values = ['Image','Ref','Color','Sizes (size: qty)','Qty','Unit','Unit Price','Amount'];
+  hdr.values = hasDisc ? ['Image','Ref','Color','Sizes (size: qty)','Qty','Unit','Unit Price','Discount','Disc. Price','Amount']
+                       : ['Image','Ref','Color','Sizes (size: qty)','Qty','Unit','Unit Price','Amount'];
   xlsHeaderStyle(hdr);
   rowsData.forEach((g,i)=>{
     const rn = hr+1+i;
     const row = ws.getRow(rn);
-    row.values = ['', g.refNo, g.colorName, g.sizes.map(s=>`${s.sizeLabel}: ${s.qty}`).join('   '), g.qty, g.unit, g.unitPrice, {formula:`E${rn}*G${rn}`}];
+    row.values = hasDisc
+      ? ['', g.refNo, g.colorName, g.sizes.map(s=>`${s.sizeLabel}: ${s.qty}`).join('   '), g.qty, g.unit, g.unitPrice, dRate, {formula:`G${rn}*(1-H${rn})`}, {formula:`E${rn}*I${rn}`}]
+      : ['', g.refNo, g.colorName, g.sizes.map(s=>`${s.sizeLabel}: ${s.qty}`).join('   '), g.qty, g.unit, g.unitPrice, {formula:`E${rn}*G${rn}`}];
     row.height = 62;
     row.eachCell({includeEmpty:true}, cc=>{ cc.alignment = {vertical:'middle', wrapText:true}; cc.border = {bottom:{style:'thin', color:{argb:'FFDDDDDD'}}}; });
-    row.getCell(7).numFmt = money; row.getCell(8).numFmt = money;
+    row.getCell(7).numFmt = money;
+    if(hasDisc){ row.getCell(8).numFmt = '0.00%'; row.getCell(9).numFmt = isTL ? '#,##0.0000 "TL"' : '"$"#,##0.0000'; row.getCell(10).numFmt = money; }
+    else row.getCell(8).numFmt = money;
     xlsPutThumb(wb, ws, thumbs[thumbKey(g.refNo, g.colorName)], 0, rn-1, 76);
   });
   const last = hr + rowsData.length;
@@ -4201,22 +4247,30 @@ async function downloadOrderProformaExcel(orderId){
   const subtotalRow = r;
   function tot(label, value, bold, fmt){
     const row = ws.getRow(r);
-    row.getCell(7).value = label; row.getCell(7).font = {bold:!!bold}; row.getCell(7).alignment = {horizontal:'right'};
-    row.getCell(8).value = value; row.getCell(8).numFmt = fmt || money; row.getCell(8).font = {bold:!!bold};
+    const lc = AMT-1;
+    row.getCell(lc).value = label; row.getCell(lc).font = {bold:!!bold}; row.getCell(lc).alignment = {horizontal:'right'};
+    row.getCell(AMT).value = value; row.getCell(AMT).numFmt = fmt || money; row.getCell(AMT).font = {bold:!!bold};
+    if(bold){ row.getCell(lc).fill = row.getCell(AMT).fill = {type:'pattern', pattern:'solid', fgColor:{argb:'FFEEF0EF'}}; }
     r++;
   }
   const discountAmt = orderDiscountAmount(order), returned = orderReturnedAmount(order), balance = orderBalance(order);
   ws.getRow(r).getCell(4).value = 'Total Quantity'; ws.getRow(r).getCell(4).alignment = {horizontal:'right'};
   ws.getRow(r).getCell(5).value = {formula:`SUM(E${hr+1}:E${last})`}; ws.getRow(r).getCell(5).font = {bold:true};
-  tot('Subtotal', {formula:`SUM(H${hr+1}:H${last})`});
   const r2 = n=>Math.round(n*100)/100;
-  if(discountAmt>0) tot('Discount', -r2(discountAmt));
-  tot('Total', r2(orderTotal(order)), true);
+  if(hasDisc){
+    tot('Order Value (before discount)', {formula:`SUMPRODUCT(E${hr+1}:E${last},G${hr+1}:G${last})`});
+    tot('Total Discount'+(order.discountType==='percent' ? ' ('+pctLabel(0,order)+')' : ''), -r2(discountAmt));
+    tot('Net Total (after discount)', r2(orderTotal(order)), true);
+  } else {
+    tot('Subtotal', {formula:`SUM(H${hr+1}:H${last})`});
+    if(discountAmt>0) tot('Discount', -r2(discountAmt));
+    tot('Total', r2(orderTotal(order)), true);
+  }
   if((Number(order.deposit)||0)>0) tot('Deposit Paid', -order.deposit);
   if(returned>0) tot('Returned', -r2(returned));
   tot(balance<-0.004 ? 'Balance Due (Alacaklı — Fazla Ödeme)' : 'Balance Due', r2(balance), true);
-  if(order.notes){ r++; ws.getRow(r).getCell(1).value = 'Note: ' + order.notes; ws.mergeCells(r,1,r,8); ws.getRow(r).getCell(1).alignment = {wrapText:true}; ws.getRow(r).height = 30; }
-  await xlsDownload(wb, `Proforma-${order.orderNo}.xlsx`);
+  if(order.notes){ r++; ws.getRow(r).getCell(1).value = 'Note: ' + order.notes; ws.mergeCells(r,1,r,NC); ws.getRow(r).getCell(1).alignment = {wrapText:true}; ws.getRow(r).height = 30; }
+  await xlsDownload(wb, orderFileName('Proforma', order, 'xlsx'));
 }
 async function shareOrderProforma(orderId, channel){
   const order = state.orders.find(o=>o.id===orderId);
