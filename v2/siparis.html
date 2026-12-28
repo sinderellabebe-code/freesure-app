@@ -3801,22 +3801,25 @@ async function buildOrderProformaPDF(order){
   doc.setDrawColor(200,200,200); doc.line(margin, y, pageW-margin, y); y += 6;
 
   // Compact table header
-  doc.setFont('helvetica','bold'); doc.setFontSize(7.5); doc.setTextColor(130,130,130);
   const hasDisc = orderDiscountAmount(order) > 0.004;
   const dRate = hasDisc ? orderDiscountRate(order) : 0;
   const X = hasDisc ? {qty:-84, unit:-62, disc:-42, net:-22} : {qty:-42, unit:-22};
-  doc.text('MODEL / COLORS', margin, y);
-  doc.text('QTY', pageW-margin+X.qty, y, {align:'right'});
-  doc.text('UNIT PRICE', pageW-margin+X.unit, y, {align:'right'});
-  if(hasDisc){ doc.text('DISCOUNT', pageW-margin+X.disc, y, {align:'right'}); doc.text('DISC. PRICE', pageW-margin+X.net, y, {align:'right'}); }
-  doc.text('AMOUNT', pageW-margin, y, {align:'right'});
-  doc.setTextColor(0,0,0);
-  y += 3;
-  doc.setDrawColor(220,220,220); doc.line(margin, y, pageW-margin, y);
-  y += 5;
+  function drawTableHeader(){
+    doc.setFont('helvetica','bold'); doc.setFontSize(7.5); doc.setTextColor(130,130,130);
+    doc.text('MODEL / COLORS', margin, y);
+    doc.text('QTY', pageW-margin+X.qty, y, {align:'right'});
+    doc.text('UNIT PRICE', pageW-margin+X.unit, y, {align:'right'});
+    if(hasDisc){ doc.text('DISCOUNT', pageW-margin+X.disc, y, {align:'right'}); doc.text('DISC. PRICE', pageW-margin+X.net, y, {align:'right'}); }
+    doc.text('AMOUNT', pageW-margin, y, {align:'right'});
+    doc.setTextColor(0,0,0);
+    y += 3;
+    doc.setDrawColor(220,220,220); doc.line(margin, y, pageW-margin, y);
+    y += 5;
+  }
+  drawTableHeader();
 
   const colBoxW = 36;
-  const colsPerRow = Math.max(1, Math.floor((pageW - margin*2) / colBoxW));
+  const colsPerRow = Math.min(3, Math.max(1, Math.floor((pageW - margin*2) / colBoxW)));
   for(const m of modelRows){
     const totalQty = m.colors.reduce((s,cl)=>s+cl.sizes.reduce((s2,x)=>s2+x.qty,0),0);
     const netUnit = m.unitPrice * (1 - dRate);
@@ -3833,7 +3836,7 @@ async function buildOrderProformaPDF(order){
     let neededH = 7;
     colorRows.forEach(row=>{ neededH += IMG + 1.5 + 4 + Math.max(...row.map(cb=>cb.lines.length))*3.2 + 2; });
 
-    if(y + neededH > pageH - 55){ doc.addPage(); y = margin; }
+    if(y + neededH > pageH - 55){ doc.addPage(); y = margin; drawTableHeader(); }
 
     doc.setFont('helvetica','bold'); doc.setFontSize(9.5); doc.setTextColor(0,0,0);
     doc.text(`Ref: ${m.refNo}`, margin, y+4);
@@ -3883,12 +3886,12 @@ async function buildOrderProformaPDF(order){
   rowsT.push(['Total Quantity', orderQtyByUnit(order), false]);
   if(discountAmt>0.004){
     rowsT.push(['Order Value (before discount)', moneyPdf(order.customerId, subtotal), false]);
-    rowsT.push(['Total Discount'+(order.discountType==='percent' ? ' ('+pctLabel(0,order)+')' : ''), '−'+moneyPdf(order.customerId, discountAmt), false]);
+    rowsT.push(['Total Discount'+(order.discountType==='percent' ? ' ('+pctLabel(0,order)+')' : ''), '-'+moneyPdf(order.customerId, discountAmt), false]);
     rowsT.push(['Net Total (after discount)', moneyPdf(order.customerId, total), true]);
   } else {
     rowsT.push(['Total', moneyPdf(order.customerId, total), true]);
   }
-  if((Number(order.deposit)||0)>0) rowsT.push(['Deposit Paid', '−'+moneyPdf(order.customerId, order.deposit), false]);
+  if((Number(order.deposit)||0)>0) rowsT.push(['Deposit Paid', '-'+moneyPdf(order.customerId, order.deposit), false]);
   const balPdf = balanceLabelValue(balance, order.customerId, true);
   rowsT.push([balPdf.label, balPdf.value, true]);
   const tw = 100, rh = 7, tx = pageW-margin-tw;
