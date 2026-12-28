@@ -1273,6 +1273,7 @@ async function saveCustomer(cust){
     if(orig.follow && !cust.follow) cust.follow = orig.follow; // katalog/fiyat takibi düzenlemede silinmesin
     if(orig.msgLang && cust.msgLang === undefined) cust.msgLang = orig.msgLang;
     if(cust.consentStatus === undefined){ cust.consentStatus = orig.consentStatus; cust.consentDate = orig.consentDate; cust.consentChannel = orig.consentChannel; cust.consentSource = orig.consentSource; } // izin durumu düzenlemede silinmesin
+    if(cust.blacklisted === undefined){ cust.blacklisted = orig.blacklisted; cust.blacklistReason = orig.blacklistReason; cust.blacklistDate = orig.blacklistDate; } // kara liste düzenlemede silinmesin
     cust.customerNo = orig.customerNo;
     cust.createdAt = orig.createdAt;
     cust.createdBy = orig.createdBy;
@@ -2064,12 +2065,16 @@ function reachSummaryHTML(list){
 // ---- izin durumu (aday / verdi / ret) ----
 function consentOf(c){ const v=(c&&c.consentStatus||'').toLowerCase(); return (v==='yok'||v==='verdi'||v==='ret') ? v : ''; }
 function consentFilterMatch(c, f){
+  if(f==='kara') return !!c.blacklisted;
   const v = consentOf(c);
   if(f==='aday') return v==='yok';
   if(f==='verdi') return v==='verdi';
   if(f==='ret') return v==='ret';
   if(f==='eski') return v==='';
   return true;
+}
+function blackChipHTML(c){
+  return c && c.blacklisted ? `<span class="chip" style="background:#1f1f1f;color:#fff" title="${attrEsc('Kara liste'+(c.blacklistReason?': '+c.blacklistReason:''))}">⛔ Kara liste</span>` : '';
 }
 function consentChipHTML(c){
   const v = consentOf(c);
@@ -2098,6 +2103,49 @@ function reachWarnHTML(c){
   if(r.none) return `<div style="margin-top:8px;background:#FBE3E3;color:#9B1C1C;border-radius:8px;padding:8px 10px;font-size:13px"><b>⛔ Hiç ulaşım bilgisi yok.</b> Telefon, e-posta, Instagram ve Telegram boş — mesaj göndermeden önce bilgi bulunmalı. <a href="#" onclick="event.preventDefault();openEditCustomerModal('${c.id}')">Düzenle</a></div>`;
   if(!miss.length) return `<div style="margin-top:8px;font-size:12.5px;color:var(--muted)">Ulaşım: ${ok.join(' · ')}</div>`;
   return `<div style="margin-top:8px;background:#FFF8E1;color:#7A5B00;border-radius:8px;padding:8px 10px;font-size:13px"><b>⚠ Eksik bilgi:</b> ${miss.join(' · ')}. <span style="color:var(--muted)">Ulaşılabilir: ${ok.join(' · ')}</span></div>`;
+}
+async function setBlacklist(cid, on){
+  const c = state.customers.find(x=>x.id===cid); if(!c) return;
+  if(on){
+    const why = prompt('Kara listeye alma nedeni (örn. ödeme yapacağını söyleyip yapmadı):', c.blacklistReason||'');
+    if(why===null) return;
+    c.blacklisted = true; c.blacklistReason = (why||'').trim(); c.blacklistDate = localISO().slice(0,10);
+    const closeToo = consentOf(c)!=='ret' && confirm('İletişim kanalları da kapatılsın mı?\nTamam: otomatik mesaj/toplu gönderim almaz.\nİptal: yalnızca kara liste işareti konur.');
+    if(closeToo){ c.consentStatus='ret'; c.consentDate=localISO().slice(0,10); c.consentChannel=c.consentChannel||'manuel'; c.consentSource='kara liste'; }
+    await followPersist(c, 'Kara listeye alındı'+(c.blacklistReason?': '+c.blacklistReason:'')+(closeToo?' (iletişim kapatıldı)':''), 'other');
+    showToast('Kara listeye alındı');
+  } else {
+    if(!confirm('Bu müşteri kara listeden çıkarılsın mı?')) return;
+    c.blacklisted = false; c.blacklistReason = ''; c.blacklistDate = '';
+    await followPersist(c, 'Kara listeden çıkarıldı', 'other');
+    showToast('Kara listeden çıkarıldı');
+  }
+}
+async function closeComms(cid, on){
+  const c = state.customers.find(x=>x.id===cid); if(!c) return;
+  if(on){
+    if(!confirm('Bu müşterinin iletişimi kapatılacak: otomatik mesaj almaz, hızlı mesaj düğmeleri pasif olur. Kayıt silinmez. Devam edilsin mi?')) return;
+    const why = prompt('Neden? (isteğe bağlı, örn. müşteri artık yazılmasını istemedi)','') || '';
+    c.consentStatus='ret'; c.consentDate=localISO().slice(0,10); c.consentChannel=c.consentChannel||'manuel'; c.consentSource='iletişim kapatıldı'+(why.trim()?': '+why.trim():'');
+    await followPersist(c, 'İletişim kapatıldı'+(why.trim()?': '+why.trim():''), 'other');
+    showToast('İletişim kapatıldı');
+  } else {
+    if(!confirm('İletişim yeniden açılsın mı?')) return;
+    c.consentStatus='verdi'; c.consentDate=localISO().slice(0,10); c.consentSource='iletişim yeniden açıldı';
+    await followPersist(c, 'İletişim yeniden açıldı', 'other');
+    showToast('İletişim yeniden açıldı');
+  }
+}
+function statusBoxHTML(c){
+  const bl = !!c.blacklisted, ret = consentOf(c)==='ret';
+  return `<div class="extra-info-box" style="margin-bottom:16px;${bl?'border-color:#1f1f1f;background:#f3f3f3':''}">
+    ${bl ? `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px"><span class="chip" style="background:#1f1f1f;color:#fff">⛔ KARA LİSTE</span><span style="font-size:13px">${c.blacklistDate?fmtDate(c.blacklistDate)+' · ':''}${esc(c.blacklistReason||'neden yazılmamış')}</span></div>` : ''}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <div style="font-weight:600;margin-right:4px">Durum işlemleri</div>
+      ${bl ? `<button class="btn small ghost" onclick="setBlacklist('${c.id}',false)">Kara listeden çıkar</button>` : `<button class="btn small ghost" style="color:#9B1C1C" onclick="setBlacklist('${c.id}',true)">⛔ Kara listeye al</button>`}
+      ${ret ? `<button class="btn small ghost" onclick="closeComms('${c.id}',false)">🔔 İletişimi yeniden aç</button>` : `<button class="btn small ghost" onclick="closeComms('${c.id}',true)">🔕 İletişimi kapat</button>`}
+    </div>
+  </div>`;
 }
 function consentBoxHTML(c){
   const v = consentOf(c);
@@ -3208,7 +3256,8 @@ function renderList(){
       <option value="">İzin: tümü</option>
       <option value="aday" ${state.consentFilter==='aday'?'selected':''}>🟡 Adaylar (izin yok)</option>
       <option value="verdi" ${state.consentFilter==='verdi'?'selected':''}>✔ İzin verdi</option>
-      <option value="ret" ${state.consentFilter==='ret'?'selected':''}>✖ Ret</option>
+      <option value="ret" ${state.consentFilter==='ret'?'selected':''}>✖ Ret / iletişim kapalı</option>
+      <option value="kara" ${state.consentFilter==='kara'?'selected':''}>⛔ Kara liste (${state.customers.filter(c=>c.blacklisted).length})</option>
       <option value="eski" ${state.consentFilter==='eski'?'selected':''}>Eski müşteriler (izin kaydı yok)</option>
     </select>
     <select onchange="state.reachFilter=this.value;render()" title="Hangi kanaldan ulaşılabildiğine göre filtrele">
@@ -3272,7 +3321,7 @@ function renderList(){
           <div onclick="event.stopPropagation()"><input type="checkbox" ${state.selectedCustomers.has(c.id)?'checked':''} onchange="toggleCustomerSelect('${c.id}')" /></div>
           <div class="name-cell">
             <div class="name-row"><span class="cust-id">${customerCodeDisplay(c)}</span>${nameLineHTML(c)}</div>
-            <div style="margin-top:5px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">${lastContactPillHTML(c.id)}${consentChipHTML(c)}${reachChipsHTML(c)}${followChipHTML(c)}${followMenuHTML(c)}</div>
+            <div style="margin-top:5px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">${lastContactPillHTML(c.id)}${blackChipHTML(c)}${consentChipHTML(c)}${reachChipsHTML(c)}${followChipHTML(c)}${followMenuHTML(c)}</div>
             <div class="mini-meta">Kayıt: ${c.createdAt?fmtDate(c.createdAt):'—'} · Toplam: ${amtFor(c.id, totalOrderValue(ordersFor(c.id)))}${lastOrderOf(ordersFor(c.id)) ? ' · Son sipariş: '+amtFor(c.id, orderAmount(lastOrderOf(ordersFor(c.id)))) : ''} · <span style="color:${balanceColor(customerBalance(c.id,ordersFor(c.id)))}">Bakiye: ${balanceLabelFor(c.id, customerBalance(c.id,ordersFor(c.id)))}</span></div>
           </div>
           <div style="color:var(--muted)">${esc(c.country)}</div>
@@ -3346,6 +3395,7 @@ function renderDetail(customer){
   </div>
 
   ${orderChipsHTML(customer.id) ? `<div style="margin:-4px 0 14px"><span style="color:var(--muted);font-size:12.5px;margin-right:6px">Güncel sipariş durumu:</span>${orderChipsHTML(customer.id)}</div>` : ''}
+  ${statusBoxHTML(customer)}
   ${consentBoxHTML(customer)}
   ${followBoxHTML(customer)}
   ${quickMsgHTML(customer)}

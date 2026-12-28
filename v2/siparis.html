@@ -1154,7 +1154,11 @@ function openNewOrder(){
   state.view = 'orderNew';
   render();
 }
-function setOrderCustomer(id){ state.orderDraft.customerId = id; render(); }
+function setOrderCustomer(id){
+  const c = id ? state.customers.find(x=>x.id===id) : null;
+  if(c && c.blacklisted && !confirm('⛔ KARA LİSTEDEKİ MÜŞTERİ'+(c.blacklistReason?'\nNeden: '+c.blacklistReason:'')+'\n\nYine de bu müşteriye sipariş açılsın mı?')) return;
+  state.orderDraft.customerId = id; render();
+}
 function setOrderCustomerSearch(v){ state.orderCustomerSearch = v; render(); }
 function setOrderProductSearch(v){ state.orderProductSearch = v; render(); }
 // Adds (or focuses) one order line group for a color variant — one row per color, image + per-size qty.
@@ -1548,6 +1552,8 @@ async function saveApprovedEdit(){
   render();
 }
 async function approveOrderAction(orderId){
+  const _oc = state.orders.find(x=>x.id===orderId), _cc = _oc ? state.customers.find(x=>x.id===_oc.customerId) : null;
+  if(_cc && _cc.blacklisted && !confirm('⛔ Bu müşteri KARA LİSTEDE'+(_cc.blacklistReason?' ('+_cc.blacklistReason+')':'')+'.\nYine de onaylayıp stok rezerve edilsin mi?')) return;
   if(!confirm('Bu siparişi onaylayıp stoktan rezerve etmek istediğinize emin misiniz?')) return;
   showToast('Onaylanıyor…');
   try{
