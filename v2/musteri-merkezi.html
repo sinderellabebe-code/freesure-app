@@ -2519,7 +2519,7 @@ function renderWa(){
         <div>${title} <span style="color:var(--muted);font-size:12.5px">+${esc(k)}</span>${g.unread.length?` <b style="background:#b00020;color:#fff;border-radius:10px;padding:1px 8px;font-size:11px">${g.unread.length} yeni</b>`:''}</div>
         <div style="font-size:12px;color:var(--muted)">${waTime(g.last)}</div>
       </div>
-      <div style="margin:8px 0;display:flex;flex-direction:column;gap:5px">${g.msgs.slice(0, state.waAll?20:g.unread.length||3).reverse().map(m => `<div style="background:${m.direction==='in'?'#f1f5f4':'#e8f3ff'};border-radius:10px;padding:6px 10px;font-size:14px;${m.handled?'opacity:.65':''}">${(m.media_path && /^\[(image|audio|video|document|sticker)\]$/.test(m.body||''))?'':esc(m.body||'')}${waMediaHTML(m)}<div style="font-size:11px;color:var(--muted);margin-top:2px">${waTime(m.received_at)}${m.direction==='in'?'':' · giden'}</div></div>`).join('')}</div>
+      <div style="margin:8px 0;display:flex;flex-direction:column;gap:5px">${g.msgs.slice(0, state.waAll?20:Math.max(3, g.unread.length)).reverse().map(m => `<div style="background:${m.direction==='in'?'#f1f5f4':'#e8f3ff'};border-radius:10px;padding:6px 10px;font-size:14px;${m.handled?'opacity:.65':''}">${(m.media_path && /^\[(image|audio|video|document|sticker)\]$/.test(m.body||''))?'':esc(m.body||'')}${waMediaHTML(m)}<div style="font-size:11px;color:var(--muted);margin-top:2px">${waTime(m.received_at)}${m.direction==='in'?'':' · giden'}</div></div>`).join('')}</div>
       ${waReplyBox(k, g)}
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">`;
     if(c){
