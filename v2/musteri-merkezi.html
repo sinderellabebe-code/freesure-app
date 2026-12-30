@@ -3771,8 +3771,21 @@ boot();
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 <script>
 function fsMenuClose(){ document.querySelectorAll('.fsm.open').forEach(function(e){e.classList.remove('open');}); }
-function fsMenu(btn,ev){ ev.stopPropagation(); var m=btn.closest('.fsm'), was=m.classList.contains('open'); fsMenuClose(); if(!was) m.classList.add('open'); }
+function fsMenu(btn,ev){
+  ev.stopPropagation();
+  var m=btn.closest('.fsm'), was=m.classList.contains('open'); fsMenuClose(); if(was) return;
+  m.classList.add('open');
+  // Menü ekrana sabitlenir: liste kutusunun kenarında kesilmez, altta yer yoksa yukarı açılır
+  var l=m.querySelector('.fsm-list'); if(!l) return;
+  var r=btn.getBoundingClientRect(), w=l.offsetWidth, h=l.offsetHeight, vw=window.innerWidth, vh=window.innerHeight;
+  var left=Math.max(8, Math.min(r.left, vw-w-8));
+  var top=r.bottom+4;
+  if(top+h>vh-8){ var up=r.top-4-h; top = up>=8 ? up : Math.max(8, vh-h-8); }
+  l.style.position='fixed'; l.style.right='auto'; l.style.bottom='auto'; l.style.left=left+'px'; l.style.top=top+'px';
+}
 document.addEventListener('click',fsMenuClose);
+window.addEventListener('scroll',fsMenuClose,true);
+window.addEventListener('resize',fsMenuClose);
 async function exportCustomersXLSX(){
   if(typeof ExcelJS==='undefined'){ showToast('Excel kütüphanesi yüklenemedi — sayfayı yenileyin'); return; }
   const wb=new ExcelJS.Workbook(); const ws=wb.addWorksheet('Müşteriler');
